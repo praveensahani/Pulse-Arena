@@ -12,6 +12,7 @@ import com.example.model.LobbyRole
 import com.example.model.LobbyUiState
 import com.example.model.MatchOutcome
 import com.example.model.MatchUiState
+import com.example.camera.AppearanceStore
 import com.example.model.PlayerBandColor
 import com.example.model.SquadMember
 import com.example.model.WeaponCatalog
@@ -776,6 +777,7 @@ class NearbyLobbyManager(context: Context) {
         connectedEndpoints.clear()
         peerProfiles.clear()
         peerColorByEndpoint.clear()
+        AppearanceStore.clear()
         hostHpMap.clear()
         hostShieldMap.clear()
         assignedPlayerId = null
@@ -999,6 +1001,17 @@ class NearbyLobbyManager(context: Context) {
                 _matchStartedEvent.tryEmit(Unit)
             }
 
+            message.startsWith("LOOK|") -> {
+                val parts = message.split("|")
+                if (parts.size < 3) return
+                if (_uiState.value.role == LobbyRole.HOST) {
+                    // Trust the sender's connection, not the id written in the message.
+                    if (AppearanceStore.put(endpointId, parts[2])) broadcastLooks()
+                } else {
+                    AppearanceStore.put(parts[1], parts[2])
+                }
+            }
+
             message.startsWith(PREFIX_PROFILE) -> {
                 val body = message.removePrefix(PREFIX_PROFILE)
                 val profile = decodeEndpointName(body)
@@ -1212,6 +1225,31 @@ class NearbyLobbyManager(context: Context) {
                 )
             }
             connectionsClient.sendPayload(connectedEndpoints.toList(), payload)
+            broadcastLooks()
+        }
+    }
+
+    /** Sends this phone's own scan to the host, which forwards it to everyone. */
+    fun shareLook(data: String) {
+        if (_uiState.value.role == LobbyRole.HOST) {
+            if (AppearanceStore.put(HOST_ID, data)) broadcastLooks()
+        } else {
+            val me = _uiState.value.connectedSquad.firstOrNull { it.isLocal }?.id ?: return
+            val host = _uiState.value.connectedHostEndpointId ?: return
+            AppearanceStore.put(me, data)
+            connectionsClient.sendPayload(
+                host, Payload.fromBytes("LOOK|$me|$data".toByteArray(StandardCharsets.UTF_8))
+            )
+        }
+    }
+
+    private fun broadcastLooks() {
+        if (connectedEndpoints.isEmpty()) return
+        AppearanceStore.export().forEach { (id, data) ->
+            connectionsClient.sendPayload(
+                connectedEndpoints.toList(),
+                Payload.fromBytes("LOOK|$id|$data".toByteArray(StandardCharsets.UTF_8))
+            )
         }
     }
 

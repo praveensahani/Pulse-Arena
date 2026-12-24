@@ -144,7 +144,7 @@ class PoseTargetAnalyzer(
                         }
                     }
                 )
-                onTargetDetected(confirmAcrossFrames(target))
+                onTargetDetected(confirmAcrossFrames(identifyByLook(target, imageProxy)))
             }
             .addOnFailureListener {
                 if (!isClosed) {
@@ -154,6 +154,94 @@ class PoseTargetAnalyzer(
             .addOnCompleteListener {
                 imageProxy.close()
             }
+    }
+
+    /** Matches the person in view against players scanned at match start. */
+    private fun identifyByLook(target: DetectedTarget, image: ImageProxy): DetectedTarget {
+        val torso = target.torsoSampleBox?.let { histogram(image, it) } ?: return target
+        val legs = target.legBox?.let { histogram(image, it) }
+        val look = Look(torso, legs)
+        if (target.crosshairHitZone != null) AppearanceStore.see(look)
+
+        val players = remotePlayersRef.get()
+        val scores = players.mapNotNull { p -> AppearanceStore.get(p.id)?.let { p to look.similarity(it) } }
+            .sortedByDescending { it.second }
+        if (scores.isEmpty()) return target // nobody scanned: color match only
+
+        val best = scores[0]
+        val margin = best.second - (scores.getOrNull(1)?.second ?: 0f)
+        val player = best.first.takeIf { best.second >= 0.60f && margin >= 0.08f }
+        // Until everyone is scanned, an unscanned player can still match by color.
+        if (player == null && scores.size < players.size) {
+            return if (players.any { it.id == target.matchedPlayerId && AppearanceStore.get(it.id) == null }) target
+            else target.copy(matchedPlayerId = null, matchedUsername = null, matchedColor = null)
+        }
+        return target.copy(
+            matchedPlayerId = player?.id,
+            matchedUsername = player?.username,
+            matchedColor = player?.bandColor
+        )
+    }
+
+    /** 12 hue bins plus black, gray and white, sampled inside a view-space box. */
+    private fun histogram(image: ImageProxy, box: NormalizedBox): FloatArray? {
+        if (image.planes.size < 3) return null
+        val rotation = image.imageInfo.rotationDegrees
+        val w = image.width
+        val h = image.height
+        val upW = if (rotation % 180 == 0) w.toFloat() else h.toFloat()
+        val upH = if (rotation % 180 == 0) h.toFloat() else w.toFloat()
+        val view = viewportSizeRef.get()
+        val scale = max(view.width / upW, view.height / upH)
+        val offX = (upW * scale - view.width) / 2f
+        val offY = (upH * scale - view.height) / 2f
+
+        fun read(plane: Int, x: Int, y: Int): Int? {
+            val p = image.planes[plane]
+            val i = y * p.rowStride + x * p.pixelStride
+            return if (i < p.buffer.limit()) p.buffer.get(i).toInt() and 0xFF else null
+        }
+
+        val bins = FloatArray(15)
+        val hsv = FloatArray(3)
+        var total = 0
+        for (r in 0 until 16) {
+            for (c in 0 until 12) {
+                // Stay inside the middle of the box to avoid background.
+                val nx = box.left + (box.right - box.left) * (0.2f + 0.6f * c / 11f)
+                val ny = box.top + (box.bottom - box.top) * (0.1f + 0.8f * r / 15f)
+                val ux = ((nx * view.width + offX) / scale).toInt()
+                val uy = ((ny * view.height + offY) / scale).toInt()
+                val x: Int
+                val y: Int
+                when (rotation) {
+                    90 -> { x = uy; y = h - 1 - ux }
+                    180 -> { x = w - 1 - ux; y = h - 1 - uy }
+                    270 -> { x = w - 1 - uy; y = ux }
+                    else -> { x = ux; y = uy }
+                }
+                if (x !in 0 until w || y !in 0 until h) continue
+                val luma = read(0, x, y) ?: continue
+                val u = (read(1, x / 2, y / 2) ?: continue) - 128
+                val v = (read(2, x / 2, y / 2) ?: continue) - 128
+                AndroidColor.RGBToHSV(
+                    (luma + 1.370705f * v).toInt().coerceIn(0, 255),
+                    (luma - 0.337633f * u - 0.698001f * v).toInt().coerceIn(0, 255),
+                    (luma + 1.732446f * u).toInt().coerceIn(0, 255),
+                    hsv
+                )
+                val bin = when {
+                    hsv[2] < 0.22f -> 12
+                    hsv[1] < 0.25f -> if (hsv[2] < 0.65f) 13 else 14
+                    else -> (hsv[0] / 30f).toInt().coerceIn(0, 11)
+                }
+                bins[bin]++
+                total++
+            }
+        }
+        if (total < 40) return null
+        for (i in bins.indices) bins[i] /= total.toFloat()
+        return bins
     }
 
     private fun confirmAcrossFrames(target: DetectedTarget): DetectedTarget {

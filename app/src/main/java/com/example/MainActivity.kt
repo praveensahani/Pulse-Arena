@@ -1,5 +1,15 @@
 package com.example
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.example.ui.components.SelfScan
+import com.example.ui.components.ScanLobbyButton
+import com.example.ui.components.LoadingScreen
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.Modifier
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -70,6 +80,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                var loading by rememberSaveable { mutableStateOf(true) }
                 AnimatedContent(
                     targetState = appState.destination,
                     transitionSpec = {
@@ -100,6 +111,8 @@ class MainActivity : ComponentActivity() {
                         }
 
                         AppDestination.Lobby -> {
+                            var scanning by remember { mutableStateOf(false) }
+                            androidx.compose.foundation.layout.Box {
                             LobbyScreen(
                                 username = appState.username,
                                 selectedWeapon = appState.selectedWeapon,
@@ -128,9 +141,22 @@ class MainActivity : ComponentActivity() {
                                 onStartMatch = viewModel::startMatch,
                                 onDismissError = viewModel::clearLobbyError
                             )
+                            if (scanning) {
+                                SelfScan(onScanned = viewModel::shareLook, onClose = { scanning = false })
+                            } else {
+                                ScanLobbyButton(
+                                    squad = lobbyState.connectedSquad,
+                                    onClick = { scanning = true },
+                                    modifier = Modifier
+                                        .align(androidx.compose.ui.Alignment.TopCenter)
+                                        .padding(top = 96.dp)
+                                )
+                            }
+                            }
                         }
 
                         AppDestination.Match -> {
+                            androidx.compose.foundation.layout.Box {
                             MatchScreen(
                                 weapon = appState.selectedWeapon,
                                 squad = lobbyState.connectedSquad,
@@ -146,6 +172,7 @@ class MainActivity : ComponentActivity() {
                                 onReturnToLobby = viewModel::returnToLobbyFromMatch,
                                 onExitHome = viewModel::navigateBackToHome
                             )
+                            }
                         }
 
                         AppDestination.Solo -> {
@@ -156,6 +183,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                if (loading) LoadingScreen { loading = false }
             }
         }
     }

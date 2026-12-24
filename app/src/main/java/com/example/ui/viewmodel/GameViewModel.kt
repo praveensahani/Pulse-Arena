@@ -276,6 +276,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun shareLook(data: String) = lobbyManager.shareLook(data)
+
     fun deployShield(headingDeg: Float): Boolean {
         return lobbyManager.activateShield(headingDeg)
     }
