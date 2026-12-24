@@ -1,0 +1,66 @@
+name: Build APK and Release
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Prepare signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_PASS: ${{ secrets.STORE_PASSWORD }}
+        run: |
+          KS="$RUNNER_TEMP/upload.jks"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$KS"
+            PASS="$SECRET_PASS"
+          else
+            echo "::warning::Signing secrets nahi mile, temporary key use ho rahi hai (update install nahi hoga)"
+            PASS="temp123456"
+            keytool -genkeypair -keystore "$KS" -storepass "$PASS" -keypass "$PASS" \
+              -alias upload -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=PulseArena"
+          fi
+          {
+            echo "KEYSTORE_PATH=$KS"
+            echo "STORE_PASSWORD=$PASS"
+            echo "KEY_PASSWORD=$PASS"
+          } >> "$GITHUB_ENV"
+
+      - name: Set version number
+        run: sed -i "s/versionCode = 1$/versionCode = ${{ github.run_number }}/; s/versionName = \"1.0\"/versionName = \"1.0.${{ github.run_number }}\"/" app/build.gradle.kts
+
+      - name: Build release APK
+        run: gradle :app:assembleRelease --no-configuration-cache --stacktrace
+
+      - name: Publish to Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk pulse-arena.apk
+          gh release create "v1.0.${{ github.run_number }}" pulse-arena.apk \
+            --target "$GITHUB_SHA" \
+            --title "Pulse Arena v1.0.${{ github.run_number }}" \
+            --notes "Automatic APK build"
