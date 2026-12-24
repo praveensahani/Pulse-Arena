@@ -787,7 +787,7 @@ private fun PoseHitboxOverlay(
     modifier: Modifier = Modifier
 ) {
     val boxColor = target.matchedColor?.color ?: NeonCyan.copy(alpha = 0.72f)
-    val enemyHp = target.matchedPlayerId?.let { hpByPlayerId[it] } ?: 100
+    val enemyHp = target.matchedPlayerId?.let { hpByPlayerId[it] } ?: MatchUiState.MAX_HP
 
     Box(modifier = modifier) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -1095,8 +1095,8 @@ private fun HealthHudBar(
         label = "hp_ratio"
     )
     val hpColor = when {
-        hp <= 30 -> AlertRed
-        hp <= 60 -> IonAmber
+        ratio <= 0.3f -> AlertRed
+        ratio <= 0.6f -> IonAmber
         else -> SignalEmerald
     }
 
@@ -1124,14 +1124,14 @@ private fun HealthHudBar(
                 )
                 Text(
                     text = "$hp / $maxHp",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.titleLarge,
                     color = IceWhite
                 )
             }
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(10.dp)
+                    .height(18.dp)
             ) {
                 drawRoundRect(
                     color = Color(0xFF1A2842),

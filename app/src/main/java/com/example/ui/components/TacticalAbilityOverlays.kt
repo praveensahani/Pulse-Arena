@@ -403,7 +403,7 @@ fun ShieldWallButton(
 
 /**
  * Timed Health Box popup placed at a random safe screen spot for 8 seconds.
- * Tapping recovers +25 HP (max 100).
+ * Tapping recovers +60 HP (max 250).
  */
 @Composable
 fun FloatingHealthBoxPopupOverlay(
@@ -460,7 +460,7 @@ fun FloatingHealthBoxPopupOverlay(
                     modifier = Modifier.size(26.dp)
                 )
                 Text(
-                    text = "+25 HP",
+                    text = "+60 HP",
                     style = MaterialTheme.typography.labelSmall,
                     color = IceWhite,
                     fontWeight = FontWeight.Bold,

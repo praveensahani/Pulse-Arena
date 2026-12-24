@@ -276,12 +276,12 @@ data class MatchUiState(
     val healthBoxPopup: HealthBoxPopup? = null
 ) {
     companion object {
-        const val MAX_HP = 100
+        const val MAX_HP = 250
         const val MAX_SHIELD_USES = 3
         const val SHIELD_DURATION_MS = 6_000L
-        const val HEALTH_BOX_INTERVAL_MS = 30_000L
-        const val HEALTH_BOX_VISIBLE_MS = 8_000L
-        const val HEALTH_BOX_HEAL = 25
+        const val HEALTH_BOX_INTERVAL_MS = 20_000L
+        const val HEALTH_BOX_VISIBLE_MS = 10_000L
+        const val HEALTH_BOX_HEAL = 60
     }
 }
 

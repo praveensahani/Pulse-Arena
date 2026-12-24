@@ -11,8 +11,18 @@ import kotlin.math.min
 class Look(val torso: FloatArray, val legs: FloatArray?) {
     fun similarity(other: Look): Float {
         fun overlap(a: FloatArray, b: FloatArray): Float {
+            // Blur neighboring colors so small lighting changes still match.
+            fun soft(h: FloatArray) = FloatArray(15) { i ->
+                if (i < 12) {
+                    h[i] * 0.5f + (h[(i + 1) % 12] + h[(i + 11) % 12]) * 0.25f
+                } else {
+                    h[i] * 0.6f + (h[12] + h[13] + h[14] - h[i]) * 0.2f
+                }
+            }
+            val x = soft(a)
+            val y = soft(b)
             var sum = 0f
-            for (i in a.indices) sum += min(a[i], b[i])
+            for (i in x.indices) sum += min(x[i], y[i])
             return sum
         }
         val top = overlap(torso, other.torso)
@@ -66,6 +76,12 @@ object AppearanceStore {
 
     fun export(): Map<String, String> = looks.mapValues { (_, look) ->
         listOfNotNull(look.torso, look.legs).joinToString(";") { it.joinToString(",") }
+    }
+
+    fun rename(oldId: String, newId: String) {
+        looks.remove(newId)
+        looks.remove(oldId)?.let { looks[newId] = it }
+        version++
     }
 
     fun get(playerId: String): Look? = looks[playerId]

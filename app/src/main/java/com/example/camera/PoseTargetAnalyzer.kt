@@ -54,9 +54,6 @@ class PoseTargetAnalyzer(
     @Volatile
     private var lastAnalyzedTimestampMs: Long = 0L
 
-    // Same player must be seen in consecutive frames before a shot can damage them.
-    private var lastMatchId: String? = null
-    private var matchStreak: Int = 0
 
     @Volatile
     private var isClosed: Boolean = false
@@ -144,7 +141,7 @@ class PoseTargetAnalyzer(
                         }
                     }
                 )
-                onTargetDetected(confirmAcrossFrames(identifyByLook(target, imageProxy)))
+                onTargetDetected(holdTarget(identifyByLook(target, imageProxy)))
             }
             .addOnFailureListener {
                 if (!isClosed) {
@@ -156,31 +153,50 @@ class PoseTargetAnalyzer(
             }
     }
 
-    /** Matches the person in view against players scanned at match start. */
+    /** Lenient identification: a 25% clothing match is enough. */
     private fun identifyByLook(target: DetectedTarget, image: ImageProxy): DetectedTarget {
-        val torso = target.torsoSampleBox?.let { histogram(image, it) } ?: return target
-        val legs = target.legBox?.let { histogram(image, it) }
-        val look = Look(torso, legs)
-        if (target.crosshairHitZone != null) AppearanceStore.see(look)
+        val torso = target.torsoSampleBox?.let { histogram(image, it) }
+        val look = torso?.let { t -> Look(t, target.legBox?.let { histogram(image, it) }) }
+        if (look != null && target.crosshairHitZone != null) AppearanceStore.see(look)
 
         val players = remotePlayersRef.get()
+        // With a single opponent there is nobody to confuse them with.
+        if (players.size == 1) return target.withPlayer(players[0])
+        if (look == null) return target
+
         val scores = players.mapNotNull { p -> AppearanceStore.get(p.id)?.let { p to look.similarity(it) } }
             .sortedByDescending { it.second }
-        if (scores.isEmpty()) return target // nobody scanned: color match only
-
-        val best = scores[0]
+        val best = scores.firstOrNull() ?: return target
         val margin = best.second - (scores.getOrNull(1)?.second ?: 0f)
-        val player = best.first.takeIf { best.second >= 0.60f && margin >= 0.08f }
-        // Until everyone is scanned, an unscanned player can still match by color.
-        if (player == null && scores.size < players.size) {
-            return if (players.any { it.id == target.matchedPlayerId && AppearanceStore.get(it.id) == null }) target
-            else target.copy(matchedPlayerId = null, matchedUsername = null, matchedColor = null)
+        return if (best.second >= MIN_MATCH && margin >= 0.03f) target.withPlayer(best.first) else target
+    }
+
+    private fun DetectedTarget.withPlayer(p: SquadMember) =
+        copy(matchedPlayerId = p.id, matchedUsername = p.username, matchedColor = p.bandColor)
+
+    private var heldPlayer: SquadMember? = null
+    private var heldAt = 0L
+    private var heldX = 0f
+
+    /** Keeps the identity through short color flickers while the same body stays in place. */
+    private fun holdTarget(target: DetectedTarget): DetectedTarget {
+        val box = target.bodyBox ?: return target
+        val x = (box.left + box.right) / 2f
+        val now = android.os.SystemClock.elapsedRealtime()
+        val found = remotePlayersRef.get().firstOrNull { it.id == target.matchedPlayerId }
+        if (found != null) {
+            heldPlayer = found
+            heldAt = now
+            heldX = x
+            return target
         }
-        return target.copy(
-            matchedPlayerId = player?.id,
-            matchedUsername = player?.username,
-            matchedColor = player?.bandColor
-        )
+        val held = heldPlayer ?: return target
+        return if (now - heldAt < 1200L && kotlin.math.abs(x - heldX) < 0.2f) {
+            heldX = x
+            target.withPlayer(held)
+        } else {
+            target
+        }
     }
 
     /** 12 hue bins plus black, gray and white, sampled inside a view-space box. */
@@ -307,8 +323,8 @@ class PoseTargetAnalyzer(
             .maxOrNull() ?: shMaxX
 
         // --- BODY HITBOX ---
-        val bodyLeftU = min(shMinX, hipMinX) - shoulderWidth * 0.08f
-        val bodyRightU = max(shMaxX, hipMaxX) + shoulderWidth * 0.08f
+        val bodyLeftU = min(shMinX, hipMinX) - shoulderWidth * 0.18f
+        val bodyRightU = max(shMaxX, hipMaxX) + shoulderWidth * 0.18f
         val bodyTopU = shY - shoulderWidth * 0.06f
         val bodyBottomU = max(hipY, shY + shoulderWidth * 0.85f)
         val bodyBox = NormalizedBox(
@@ -343,14 +359,14 @@ class PoseTargetAnalyzer(
         } else {
             0f
         }
-        val headHalfW = max(shoulderWidth * 0.34f, earSpan * 0.68f)
-        val headHalfH = max(shoulderWidth * 0.40f, earSpan * 0.82f)
+        val headHalfW = max(shoulderWidth * 0.48f, earSpan * 0.95f)
+        val headHalfH = max(shoulderWidth * 0.58f, earSpan * 1.15f)
 
         val headBox = NormalizedBox(
             left = toNormX(headAnchorX - headHalfW).coerceIn(0f, 1f),
             top = toNormY(headAnchorY - headHalfH).coerceIn(0f, 1f),
             right = toNormX(headAnchorX + headHalfW).coerceIn(0f, 1f),
-            bottom = toNormY(min(headAnchorY + headHalfH * 0.85f, shY)).coerceIn(0f, 1f)
+            bottom = toNormY(min(headAnchorY + headHalfH, shY)).coerceIn(0f, 1f)
         ).takeIf { it.right > it.left && it.bottom > it.top }
 
         // --- LEG HITBOX ---
@@ -590,7 +606,7 @@ class PoseTargetAnalyzer(
 
     companion object {
         private const val MIN_ANALYSIS_INTERVAL_MS = 45L
-        private const val CONFIRM_FRAMES = 3
+        private const val MIN_MATCH = 0.25f
         private const val MIN_COVERAGE = 0.30f
     }
 }

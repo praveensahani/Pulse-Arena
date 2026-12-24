@@ -114,7 +114,7 @@
     <string name="shield_protected_dir">SHIELDED %1$d°</string>
     <string name="shield_enemy_up">SHIELDED</string>
     <string name="shield_uses_left">%1$d LEFT</string>
-    <string name="health_box_tap">TAP +25 HP</string>
+    <string name="health_box_tap">TAP +60 HP</string>
     <string name="health_box_healed">+%1$d HP</string>
     <string name="health_box_full">MAX HP</string>
 </resources>

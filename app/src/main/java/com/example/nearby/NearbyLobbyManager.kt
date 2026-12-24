@@ -77,6 +77,15 @@ class NearbyLobbyManager(context: Context) {
     private val peerColorByEndpoint = mutableMapOf<String, PlayerBandColor>()
     private val connectedEndpoints = linkedSetOf<String>()
 
+    // Host migration
+    private var successorId: String? = null
+    private var roomTag: String = (100000..999999).random().toString()
+    private var migratingClient = false
+    private var rejoinId: String? = null
+    private var hostColor = PlayerBandColor.RED
+    private val pendingRejoin = mutableMapOf<String, SquadMember>()
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
     // Host-authoritative HP map and active directional shields keyed by stable player ID
     private val hostHpMap = mutableMapOf<String, Int>()
     private val hostShieldMap = mutableMapOf<String, ActiveShield>()
@@ -87,8 +96,16 @@ class NearbyLobbyManager(context: Context) {
         val weaponId: String
     )
 
-    private val endpointDiscoveryCallback = object : EndpointDiscoveryCallback() {
+    private val endpointDiscoveryCallback: EndpointDiscoveryCallback = object : EndpointDiscoveryCallback() {
         override fun onEndpointFound(endpointId: String, info: DiscoveredEndpointInfo) {
+            if (migratingClient) {
+                if (decodeEndpointName(info.endpointName).username == "~$roomTag") {
+                    connectionsClient.requestConnection(
+                        encodeEndpointName(localUsername, localWeaponId), endpointId, connectionLifecycleCallback
+                    )
+                }
+                return
+            }
             val profile = decodeEndpointName(info.endpointName)
             peerProfiles[endpointId] = profile
             _uiState.update { state ->
@@ -146,11 +163,19 @@ class NearbyLobbyManager(context: Context) {
         }
     }
 
-    private val connectionLifecycleCallback = object : ConnectionLifecycleCallback() {
+    private val connectionLifecycleCallback: ConnectionLifecycleCallback = object : ConnectionLifecycleCallback() {
         override fun onConnectionInitiated(endpointId: String, connectionInfo: ConnectionInfo) {
             val profile = decodeEndpointName(connectionInfo.endpointName)
             peerProfiles[endpointId] = profile
             val state = _uiState.value
+
+            // During migration both sides reconnect without a prompt.
+            val returning = state.role == LobbyRole.HOST &&
+                pendingRejoin.values.any { it.username == profile.username }
+            if (migratingClient || returning) {
+                connectionsClient.acceptConnection(endpointId, payloadCallback)
+                return
+            }
 
             // On the client that explicitly tapped REQUEST for this host, accept immediately
             // so the host's Accept/Decline is the single confirmation step.
@@ -202,6 +227,17 @@ class NearbyLobbyManager(context: Context) {
             when (result.status.statusCode) {
                 ConnectionsStatusCodes.STATUS_OK -> {
                     connectedEndpoints.add(endpointId)
+                    if (migratingClient) {
+                        migratingClient = false
+                        connectionsClient.stopDiscovery()
+                        sendProfileToHost(endpointId)
+                        connectionsClient.sendPayload(
+                            endpointId,
+                            Payload.fromBytes("REJOIN|$rejoinId".toByteArray(StandardCharsets.UTF_8))
+                        )
+                        _uiState.update { it.copy(connectedHostEndpointId = endpointId, statusText = "New host linked") }
+                        return
+                    }
                     val role = _uiState.value.role
                     if (role == LobbyRole.HOST) {
                         assignUniqueColorIfMissing(endpointId)
@@ -308,6 +344,13 @@ class NearbyLobbyManager(context: Context) {
                 }
             } else {
                 val wasHost = _uiState.value.connectedHostEndpointId == endpointId
+                val match = _matchState.value
+                if (wasHost && successorId != null && match.outcome == MatchOutcome.ACTIVE &&
+                    match.hpByPlayerId.isNotEmpty()
+                ) {
+                    migrateHost()
+                    return
+                }
                 _uiState.update { state ->
                     state.copy(
                         connectedHostEndpointId = if (wasHost) null else state.connectedHostEndpointId,
@@ -327,6 +370,77 @@ class NearbyLobbyManager(context: Context) {
                     )
                 }
             }
+        }
+    }
+
+    /** The host vanished mid-match: the successor takes over, the others reconnect to it. */
+    private fun migrateHost() {
+        val me = assignedPlayerId ?: return
+        val successor = successorId ?: return
+        successorId = null
+        val squad = _uiState.value.connectedSquad.filterNot { it.isHost }
+        connectionsClient.stopAllEndpoints()
+        connectedEndpoints.clear()
+        mainHandler.removeCallbacksAndMessages(null)
+
+        if (me == successor) {
+            val mine = squad.firstOrNull { it.id == me }
+            hostColor = mine?.bandColor ?: PlayerBandColor.RED
+            pendingRejoin.clear()
+            squad.filter { it.id != me }.forEach { pendingRejoin[it.id] = it }
+
+            hostHpMap.clear()
+            hostHpMap.putAll(_matchState.value.hpByPlayerId.filterKeys { it != HOST_ID })
+            hostHpMap[HOST_ID] = hostHpMap.remove(me) ?: _matchState.value.myHp
+            hostShieldMap.clear()
+            isInMatch = true
+            matchHadMultiplePlayers = true
+            assignedPlayerId = null
+            AppearanceStore.rename(me, HOST_ID)
+
+            _uiState.update {
+                it.copy(
+                    role = LobbyRole.HOST,
+                    connectedHostEndpointId = null,
+                    connectedSquad = listOf(localMember(isHost = true, color = hostColor)),
+                    statusText = "You are the new host"
+                )
+            }
+            _matchState.update { it.copy(myPlayerId = HOST_ID, lastEventText = "YOU ARE THE NEW HOST") }
+            updateHostMatchUi()
+            connectionsClient.startAdvertising(
+                encodeEndpointName("~$roomTag", localWeaponId),
+                SERVICE_ID,
+                connectionLifecycleCallback,
+                AdvertisingOptions.Builder().setStrategy(Strategy.P2P_STAR).build()
+            ).addOnFailureListener { e -> Log.e(TAG, "Migration advertising failed", e) }
+
+            // Players who never come back are out.
+            mainHandler.postDelayed({
+                pendingRejoin.keys.forEach { hostHpMap[it] = 0 }
+                pendingRejoin.clear()
+                updateHostMatchUi()
+                broadcastHpSnapshot()
+                evaluateWinnerOnHost()
+            }, 20_000L)
+        } else {
+            rejoinId = me
+            migratingClient = true
+            _uiState.update { it.copy(connectedHostEndpointId = null, statusText = "Host left, reconnecting…") }
+            _matchState.update { it.copy(lastEventText = "HOST LEFT, RECONNECTING…") }
+            connectionsClient.stopDiscovery()
+            connectionsClient.startDiscovery(
+                SERVICE_ID,
+                endpointDiscoveryCallback,
+                DiscoveryOptions.Builder().setStrategy(Strategy.P2P_STAR).build()
+            ).addOnFailureListener { e -> Log.e(TAG, "Migration discovery failed", e) }
+            mainHandler.postDelayed({
+                if (migratingClient) {
+                    migratingClient = false
+                    connectionsClient.stopDiscovery()
+                    _matchState.update { it.copy(lastEventText = "NEW HOST NOT FOUND") }
+                }
+            }, 20_000L)
         }
     }
 
@@ -781,6 +895,11 @@ class NearbyLobbyManager(context: Context) {
         hostHpMap.clear()
         hostShieldMap.clear()
         assignedPlayerId = null
+        successorId = null
+        migratingClient = false
+        hostColor = PlayerBandColor.RED
+        pendingRejoin.clear()
+        mainHandler.removeCallbacksAndMessages(null)
         if (resetToIdle) {
             _uiState.value = LobbyUiState()
             _matchState.value = MatchUiState()
@@ -1001,6 +1120,25 @@ class NearbyLobbyManager(context: Context) {
                 _matchStartedEvent.tryEmit(Unit)
             }
 
+            message.startsWith("NEXT|") -> {
+                val parts = message.split("|")
+                if (parts.size == 3) {
+                    successorId = parts[1]
+                    roomTag = parts[2]
+                }
+            }
+
+            message.startsWith("REJOIN|") -> {
+                val oldId = message.removePrefix("REJOIN|")
+                val member = pendingRejoin.remove(oldId) ?: return
+                hostHpMap[endpointId] = hostHpMap.remove(oldId) ?: 0
+                peerColorByEndpoint[endpointId] = member.bandColor
+                AppearanceStore.rename(oldId, endpointId)
+                rebuildAndBroadcastHostRoster()
+                broadcastHpSnapshot("${member.username} RECONNECTED")
+                updateHostMatchUi()
+            }
+
             message.startsWith("LOOK|") -> {
                 val parts = message.split("|")
                 if (parts.size < 3) return
@@ -1193,7 +1331,7 @@ class NearbyLobbyManager(context: Context) {
 
     private fun rebuildAndBroadcastHostRoster() {
         val roster = buildList {
-            add(localMember(isHost = true, color = PlayerBandColor.RED))
+            add(localMember(isHost = true, color = hostColor))
             connectedEndpoints.forEach { epId ->
                 val profile = peerProfiles[epId]
                     ?: PeerProfile("PILOT", WeaponCatalog.weapons.first().id)
@@ -1226,6 +1364,10 @@ class NearbyLobbyManager(context: Context) {
             }
             connectionsClient.sendPayload(connectedEndpoints.toList(), payload)
             broadcastLooks()
+            connectionsClient.sendPayload(
+                connectedEndpoints.toList(),
+                Payload.fromBytes("NEXT|${connectedEndpoints.first()}|$roomTag".toByteArray(StandardCharsets.UTF_8))
+            )
         }
     }
 
