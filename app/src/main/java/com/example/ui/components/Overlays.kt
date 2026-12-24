@@ -31,16 +31,23 @@ fun LoadingScreen(onDone: () -> Unit) {
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Image(
-            painterResource(R.drawable.ic_launcher_pulse_1798029313147), null,
-            Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = 0.6f
+            painterResource(R.drawable.banner_art), null,
+            Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = 0.3f
+        )
+        Image(
+            painterResource(R.drawable.banner_art), "Pulse Arena",
+            Modifier.fillMaxWidth().align(Alignment.Center), contentScale = ContentScale.FillWidth
         )
         Column(
             Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(32.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text("PULSE ARENA", color = Color.White, fontSize = 30.sp)
-            Spacer(Modifier.height(16.dp))
-            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.fillMaxWidth().height(10.dp),
+                color = Color(0xFFFFD21F),
+                trackColor = Color(0x55FFFFFF)
+            )
             Spacer(Modifier.height(8.dp))
             Text("Loading ${(progress * 100).toInt().coerceAtMost(100)}%", color = Color.White)
         }

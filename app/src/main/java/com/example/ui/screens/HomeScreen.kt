@@ -181,6 +181,8 @@ fun HomeScreen(
                     )
                 }
 
+                com.example.ui.components.MusicDisc()
+
                 CallsignInputStrip(
                     username = username,
                     isError = usernameError,

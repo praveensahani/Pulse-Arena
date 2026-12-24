@@ -1,5 +1,6 @@
 package com.example
 
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -43,6 +44,16 @@ import com.example.ui.theme.PulseArenaTheme
 import com.example.ui.viewmodel.GameViewModel
 
 class MainActivity : ComponentActivity() {
+    override fun onStart() {
+        super.onStart()
+        com.example.audio.ThemeMusic.start(this)
+    }
+
+    override fun onStop() {
+        com.example.audio.ThemeMusic.pause()
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -134,8 +145,8 @@ class MainActivity : ComponentActivity() {
                                 onOpenWifiSettings = {
                                     NearbyPermissions.openWifiSettings(context)
                                 },
-                                onHostClick = viewModel::hostLobby,
-                                onJoinClick = viewModel::joinLobby,
+                                onHostClick = { com.example.ui.components.LocationGate.run(this@MainActivity) { viewModel.hostLobby() } },
+                                onJoinClick = { com.example.ui.components.LocationGate.run(this@MainActivity) { viewModel.joinLobby() } },
                                 onStopClick = viewModel::stopLobbySession,
                                 onSendRequest = viewModel::sendJoinRequest,
                                 onAcceptRequest = viewModel::acceptRequest,
@@ -191,6 +202,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 if (loading) LoadingScreen { loading = false }
+                com.example.ui.components.LocationDialog()
+                LaunchedEffect(appState.destination) {
+                    com.example.audio.ThemeMusic.setInMatch(appState.destination == AppDestination.Match)
+                }
             }
         }
     }
