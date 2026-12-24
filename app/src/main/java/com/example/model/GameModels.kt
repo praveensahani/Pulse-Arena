@@ -20,12 +20,12 @@ enum class PlayerBandColor(
     val targetHue: Float,
     val maxHueDistance: Float = 26f
 ) {
-    RED("red", "RED", Color(0xFFFF334B), 0f, 22f),
-    BLUE("blue", "BLUE", Color(0xFF2B8FFF), 215f, 30f),
-    GREEN("green", "GREEN", Color(0xFF1EE06E), 140f, 32f),
-    YELLOW("yellow", "YELLOW", Color(0xFFFFDC1F), 52f, 20f),
-    ORANGE("orange", "ORANGE", Color(0xFFFF7A14), 26f, 18f),
-    MAGENTA("magenta", "MAGENTA", Color(0xFFFF2AD4), 312f, 28f);
+    RED("red", "RED", Color(0xFFFF334B), 355f, 22f),
+    BLUE("blue", "BLUE", Color(0xFF2B5BFF), 230f, 24f),
+    GREEN("green", "GREEN", Color(0xFF1EE03C), 125f, 30f),
+    YELLOW("yellow", "YELLOW", Color(0xFFFFEA1F), 55f, 20f),
+    MAGENTA("magenta", "MAGENTA", Color(0xFFFF2AD4), 305f, 26f),
+    CYAN("cyan", "CYAN", Color(0xFF14E6FF), 188f, 18f);
 
     fun hueDistance(hue: Float): Float {
         val diff = abs(hue - targetHue) % 360f
