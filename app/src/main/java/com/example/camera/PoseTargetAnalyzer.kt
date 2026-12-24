@@ -54,6 +54,10 @@ class PoseTargetAnalyzer(
     @Volatile
     private var lastAnalyzedTimestampMs: Long = 0L
 
+    // Same player must be seen in consecutive frames before a shot can damage them.
+    private var lastMatchId: String? = null
+    private var matchStreak: Int = 0
+
     @Volatile
     private var isClosed: Boolean = false
 
@@ -140,7 +144,7 @@ class PoseTargetAnalyzer(
                         }
                     }
                 )
-                onTargetDetected(target)
+                onTargetDetected(confirmAcrossFrames(target))
             }
             .addOnFailureListener {
                 if (!isClosed) {
@@ -150,6 +154,17 @@ class PoseTargetAnalyzer(
             .addOnCompleteListener {
                 imageProxy.close()
             }
+    }
+
+    private fun confirmAcrossFrames(target: DetectedTarget): DetectedTarget {
+        val id = target.matchedPlayerId
+        matchStreak = if (id != null && id == lastMatchId) matchStreak + 1 else if (id != null) 1 else 0
+        lastMatchId = id
+        return if (matchStreak >= CONFIRM_FRAMES) {
+            target
+        } else {
+            target.copy(matchedPlayerId = null, matchedUsername = null, matchedColor = null)
+        }
     }
 
     private fun buildTarget(
@@ -355,10 +370,10 @@ class PoseTargetAnalyzer(
         val cols = 14
         val rows = 10
         val hsv = FloatArray(3)
-        val candidateHits = IntArray(candidates.size)
         val paletteHits = IntArray(PlayerBandColor.entries.size)
 
         var validSamples = 0
+        var totalSamples = 0
         var sinSum = 0.0
         var cosSum = 0.0
         var satSum = 0f
@@ -402,6 +417,7 @@ class PoseTargetAnalyzer(
                 val vIdx = uvY * vRowStride + uvX * vPixelStride
                 if (yIdx >= yBuf.limit() || uIdx >= uBuf.limit() || vIdx >= vBuf.limit()) continue
 
+                totalSamples++
                 val yVal = (yBuf.get(yIdx).toInt() and 0xFF)
                 val uVal = (uBuf.get(uIdx).toInt() and 0xFF) - 128
                 val vVal = (vBuf.get(vIdx).toInt() and 0xFF) - 128
@@ -416,7 +432,7 @@ class PoseTargetAnalyzer(
                 val v = hsv[2]
 
                 // Reject grays/whites/blacks/deep shadows so only the colored chest band votes
-                if (s < 0.25f || v < 0.20f) continue
+                if (s < 0.45f || v < 0.22f) continue
 
                 validSamples++
                 val rad = Math.toRadians(h.toDouble())
@@ -425,19 +441,18 @@ class PoseTargetAnalyzer(
                 satSum += s
                 valSum += v
 
-                // Vote against all remote players' assigned band colors
-                for (i in candidates.indices) {
-                    val band = candidates[i].bandColor
-                    if (band.hueDistance(h) <= band.maxHueDistance) {
-                        candidateHits[i]++
-                    }
-                }
+                // One pixel gives one vote, only to the closest palette color.
+                var nearest = -1
+                var nearestDist = Float.MAX_VALUE
                 for (i in PlayerBandColor.entries.indices) {
                     val band = PlayerBandColor.entries[i]
-                    if (band.hueDistance(h) <= band.maxHueDistance) {
-                        paletteHits[i]++
+                    val dist = band.hueDistance(h)
+                    if (dist <= band.maxHueDistance && dist < nearestDist) {
+                        nearest = i
+                        nearestDist = dist
                     }
                 }
+                if (nearest >= 0) paletteHits[nearest]++
             }
         }
 
@@ -462,18 +477,17 @@ class PoseTargetAnalyzer(
             null
         }
 
-        var bestIdx = -1
-        var bestCount = 0
-        for (i in candidateHits.indices) {
-            if (candidateHits[i] > bestCount) {
-                bestCount = candidateHits[i]
-                bestIdx = i
-            }
-        }
-
-        val confidence = bestCount.toFloat() / validSamples.toFloat()
-        val matched = if (bestIdx >= 0 && bestCount >= 4 && confidence >= 0.24f) {
-            candidates[bestIdx]
+        // The winning color must cover enough of the chest and clearly beat every other color.
+        val runnerUp = paletteHits.indices
+            .filter { it != bestPaletteIdx }
+            .maxOfOrNull { paletteHits[it] } ?: 0
+        val confidence = if (totalSamples > 0) bestPaletteCount.toFloat() / totalSamples else 0f
+        val isClear = bestPaletteIdx >= 0 &&
+            confidence >= MIN_COVERAGE &&
+            bestPaletteCount >= runnerUp * 2
+        // No match if nobody, or more than one player, wears that color.
+        val matched = if (isClear) {
+            candidates.singleOrNull { it.bandColor == PlayerBandColor.entries[bestPaletteIdx] }
         } else {
             null
         }
@@ -488,5 +502,7 @@ class PoseTargetAnalyzer(
 
     companion object {
         private const val MIN_ANALYSIS_INTERVAL_MS = 45L
+        private const val CONFIRM_FRAMES = 3
+        private const val MIN_COVERAGE = 0.30f
     }
 }
