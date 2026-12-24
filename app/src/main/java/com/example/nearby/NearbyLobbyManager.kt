@@ -1,0 +1,1330 @@
+package com.example.nearby
+
+import android.content.Context
+import android.os.SystemClock
+import android.util.Log
+import com.example.model.ActiveShield
+import com.example.model.ConnectionRequest
+import com.example.model.DiscoveredPeer
+import com.example.model.HitFeedback
+import com.example.model.HitMarkerType
+import com.example.model.LobbyRole
+import com.example.model.LobbyUiState
+import com.example.model.MatchOutcome
+import com.example.model.MatchUiState
+import com.example.model.PlayerBandColor
+import com.example.model.SquadMember
+import com.example.model.WeaponCatalog
+import com.example.sensors.CompassHeadingTracker
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.nearby.Nearby
+import com.google.android.gms.nearby.connection.AdvertisingOptions
+import com.google.android.gms.nearby.connection.ConnectionInfo
+import com.google.android.gms.nearby.connection.ConnectionLifecycleCallback
+import com.google.android.gms.nearby.connection.ConnectionResolution
+import com.google.android.gms.nearby.connection.ConnectionsClient
+import com.google.android.gms.nearby.connection.ConnectionsStatusCodes
+import com.google.android.gms.nearby.connection.DiscoveredEndpointInfo
+import com.google.android.gms.nearby.connection.DiscoveryOptions
+import com.google.android.gms.nearby.connection.EndpointDiscoveryCallback
+import com.google.android.gms.nearby.connection.Payload
+import com.google.android.gms.nearby.connection.PayloadCallback
+import com.google.android.gms.nearby.connection.PayloadTransferUpdate
+import com.google.android.gms.nearby.connection.Strategy
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Manages local P2P_STAR sessions using Google Play Services Nearby Connections API.
+ * Preserves full lobby functionality (host/join, requests, roster with unique chest colors)
+ * and runs host-authoritative match HP, damage, elimination, and win/loss sync.
+ */
+class NearbyLobbyManager(context: Context) {
+
+    private val appContext: Context = context.applicationContext
+
+    private val connectionsClient: ConnectionsClient by lazy {
+        Nearby.getConnectionsClient(appContext)
+    }
+
+    private val _uiState = MutableStateFlow(LobbyUiState())
+    val uiState: StateFlow<LobbyUiState> = _uiState.asStateFlow()
+
+    private val _matchState = MutableStateFlow(MatchUiState())
+    val matchState: StateFlow<MatchUiState> = _matchState.asStateFlow()
+
+    private val _matchStartedEvent = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val matchStartedEvent: SharedFlow<Unit> = _matchStartedEvent.asSharedFlow()
+
+    private var localUsername: String = "PILOT"
+    // Client only: the player id the host assigned to this phone.
+    private var assignedPlayerId: String? = null
+    private var localWeaponId: String = WeaponCatalog.weapons.first().id
+    private var hasActiveSession: Boolean = false
+    private var isInMatch: Boolean = false
+    private val feedbackSeq = AtomicLong(1L)
+
+    // Tracks metadata and assigned unique band color per endpoint
+    private val peerProfiles = mutableMapOf<String, PeerProfile>()
+    private val peerColorByEndpoint = mutableMapOf<String, PlayerBandColor>()
+    private val connectedEndpoints = linkedSetOf<String>()
+
+    // Host-authoritative HP map and active directional shields keyed by stable player ID
+    private val hostHpMap = mutableMapOf<String, Int>()
+    private val hostShieldMap = mutableMapOf<String, ActiveShield>()
+    private var matchHadMultiplePlayers: Boolean = false
+
+    private data class PeerProfile(
+        val username: String,
+        val weaponId: String
+    )
+
+    private val endpointDiscoveryCallback = object : EndpointDiscoveryCallback() {
+        override fun onEndpointFound(endpointId: String, info: DiscoveredEndpointInfo) {
+            val profile = decodeEndpointName(info.endpointName)
+            peerProfiles[endpointId] = profile
+            _uiState.update { state ->
+                val updated = state.discoveredPeers
+                    .filterNot { it.endpointId == endpointId }
+                    .plus(
+                        DiscoveredPeer(
+                            endpointId = endpointId,
+                            username = profile.username,
+                            weaponId = profile.weaponId,
+                            isRequestSent = state.pendingOutgoingEndpointId == endpointId,
+                            isConnected = endpointId in connectedEndpoints
+                        )
+                    )
+                state.copy(
+                    discoveredPeers = updated,
+                    statusText = "Found ${updated.size} nearby host${if (updated.size == 1) "" else "s"}"
+                )
+            }
+        }
+
+        override fun onEndpointLost(endpointId: String) {
+            if (endpointId !in connectedEndpoints) {
+                peerProfiles.remove(endpointId)
+            }
+            _uiState.update { state ->
+                val updated = state.discoveredPeers.filterNot { it.endpointId == endpointId }
+                val pending = if (state.pendingOutgoingEndpointId == endpointId) {
+                    null
+                } else {
+                    state.pendingOutgoingEndpointId
+                }
+                state.copy(
+                    discoveredPeers = updated,
+                    pendingOutgoingEndpointId = pending,
+                    statusText = if (updated.isEmpty()) {
+                        "Scanning for nearby hosts…"
+                    } else {
+                        "Found ${updated.size} nearby host${if (updated.size == 1) "" else "s"}"
+                    }
+                )
+            }
+        }
+    }
+
+    private val payloadCallback = object : PayloadCallback() {
+        override fun onPayloadReceived(endpointId: String, payload: Payload) {
+            val bytes = payload.asBytes() ?: return
+            val message = String(bytes, StandardCharsets.UTF_8)
+            handlePayloadMessage(endpointId, message)
+        }
+
+        override fun onPayloadTransferUpdate(endpointId: String, update: PayloadTransferUpdate) {
+            // Small control packets complete immediately.
+        }
+    }
+
+    private val connectionLifecycleCallback = object : ConnectionLifecycleCallback() {
+        override fun onConnectionInitiated(endpointId: String, connectionInfo: ConnectionInfo) {
+            val profile = decodeEndpointName(connectionInfo.endpointName)
+            peerProfiles[endpointId] = profile
+            val state = _uiState.value
+
+            // On the client that explicitly tapped REQUEST for this host, accept immediately
+            // so the host's Accept/Decline is the single confirmation step.
+            if (state.role == LobbyRole.CLIENT && state.pendingOutgoingEndpointId == endpointId) {
+                connectionsClient.acceptConnection(endpointId, payloadCallback)
+                    .addOnFailureListener { e ->
+                        Log.e(TAG, "Client accept failed", e)
+                        _uiState.update {
+                            it.copy(
+                                pendingOutgoingEndpointId = null,
+                                errorText = formatNearbyError(e),
+                                statusText = "Handshake failed"
+                            )
+                        }
+                    }
+                _uiState.update {
+                    it.copy(statusText = "Waiting for ${profile.username} to accept…")
+                }
+                return
+            }
+
+            // Host (or unexpected incoming request) shows an explicit Accept / Decline prompt.
+            val request = ConnectionRequest(
+                endpointId = endpointId,
+                username = profile.username,
+                weaponId = profile.weaponId,
+                authDigits = connectionInfo.authenticationDigits
+            )
+            _uiState.update { current ->
+                val updatedRequests = current.incomingRequests
+                    .filterNot { it.endpointId == endpointId }
+                    .plus(request)
+                current.copy(
+                    incomingRequests = updatedRequests,
+                    statusText = "Request from ${profile.username}"
+                )
+            }
+        }
+
+        override fun onConnectionResult(endpointId: String, result: ConnectionResolution) {
+            val profile = peerProfiles[endpointId]
+                ?: PeerProfile("PILOT", WeaponCatalog.weapons.first().id)
+            _uiState.update { current ->
+                current.copy(
+                    incomingRequests = current.incomingRequests.filterNot { it.endpointId == endpointId }
+                )
+            }
+
+            when (result.status.statusCode) {
+                ConnectionsStatusCodes.STATUS_OK -> {
+                    connectedEndpoints.add(endpointId)
+                    val role = _uiState.value.role
+                    if (role == LobbyRole.HOST) {
+                        assignUniqueColorIfMissing(endpointId)
+                        rebuildAndBroadcastHostRoster()
+                        _uiState.update { state ->
+                            state.copy(
+                                errorText = null,
+                                statusText = "Linked with ${profile.username} (${connectedEndpoints.size} connected)"
+                            )
+                        }
+                    } else {
+                        // Client connected to host; stop active discovery to stabilize link.
+                        connectionsClient.stopDiscovery()
+                        sendProfileToHost(endpointId)
+                        _uiState.update { state ->
+                            state.copy(
+                                isDiscovering = false,
+                                pendingOutgoingEndpointId = null,
+                                connectedHostEndpointId = endpointId,
+                                errorText = null,
+                                discoveredPeers = state.discoveredPeers.map {
+                                    if (it.endpointId == endpointId) {
+                                        it.copy(isConnected = true, isRequestSent = false)
+                                    } else {
+                                        it
+                                    }
+                                },
+                                connectedSquad = listOf(
+                                    SquadMember(
+                                        id = HOST_ID,
+                                        username = profile.username,
+                                        weaponId = profile.weaponId,
+                                        colorId = PlayerBandColor.RED.id,
+                                        isHost = true,
+                                        isLocal = false
+                                    ),
+                                    SquadMember(
+                                        id = LOCAL_PENDING_ID,
+                                        username = localUsername,
+                                        weaponId = localWeaponId,
+                                        colorId = PlayerBandColor.BLUE.id,
+                                        isHost = false,
+                                        isLocal = true
+                                    )
+                                ),
+                                statusText = "Linked to ${profile.username}"
+                            )
+                        }
+                    }
+                }
+
+                ConnectionsStatusCodes.STATUS_CONNECTION_REJECTED -> {
+                    _uiState.update { state ->
+                        state.copy(
+                            pendingOutgoingEndpointId = if (state.pendingOutgoingEndpointId == endpointId) {
+                                null
+                            } else {
+                                state.pendingOutgoingEndpointId
+                            },
+                            discoveredPeers = state.discoveredPeers.map {
+                                if (it.endpointId == endpointId) it.copy(isRequestSent = false) else it
+                            },
+                            statusText = "Request declined by ${profile.username}"
+                        )
+                    }
+                }
+
+                else -> {
+                    _uiState.update { state ->
+                        state.copy(
+                            pendingOutgoingEndpointId = if (state.pendingOutgoingEndpointId == endpointId) {
+                                null
+                            } else {
+                                state.pendingOutgoingEndpointId
+                            },
+                            discoveredPeers = state.discoveredPeers.map {
+                                if (it.endpointId == endpointId) it.copy(isRequestSent = false) else it
+                            },
+                            errorText = "Connection failed (${result.status.statusCode})",
+                            statusText = "Link attempt failed"
+                        )
+                    }
+                }
+            }
+        }
+
+        override fun onDisconnected(endpointId: String) {
+            val lostName = peerProfiles[endpointId]?.username ?: "Pilot"
+            connectedEndpoints.remove(endpointId)
+            peerColorByEndpoint.remove(endpointId)
+            val role = _uiState.value.role
+            if (role == LobbyRole.HOST) {
+                if (isInMatch) {
+                    hostHpMap[endpointId] = 0
+                    broadcastHpSnapshot()
+                    evaluateWinnerOnHost()
+                }
+                rebuildAndBroadcastHostRoster()
+                _uiState.update { state ->
+                    state.copy(
+                        incomingRequests = state.incomingRequests.filterNot { it.endpointId == endpointId },
+                        statusText = "$lostName left the squad"
+                    )
+                }
+            } else {
+                val wasHost = _uiState.value.connectedHostEndpointId == endpointId
+                _uiState.update { state ->
+                    state.copy(
+                        connectedHostEndpointId = if (wasHost) null else state.connectedHostEndpointId,
+                        connectedSquad = if (wasHost) {
+                            listOf(localMember(isHost = false, color = PlayerBandColor.RED))
+                        } else {
+                            state.connectedSquad.filterNot { it.id == endpointId }
+                        },
+                        discoveredPeers = state.discoveredPeers.map {
+                            if (it.endpointId == endpointId) {
+                                it.copy(isConnected = false, isRequestSent = false)
+                            } else {
+                                it
+                            }
+                        },
+                        statusText = if (wasHost) "Disconnected from host $lostName" else "$lostName disconnected"
+                    )
+                }
+            }
+        }
+    }
+
+    fun syncLocalProfile(username: String, weaponId: String) {
+        localUsername = sanitizeName(username)
+        localWeaponId = weaponId
+        val currentState = _uiState.value
+        if (currentState.role == LobbyRole.HOST) {
+            rebuildAndBroadcastHostRoster()
+        } else if (currentState.connectedHostEndpointId != null) {
+            sendProfileToHost(currentState.connectedHostEndpointId)
+        }
+    }
+
+    fun startHosting(username: String, weaponId: String) {
+        if (hasActiveSession) {
+            stopAll(resetToIdle = false)
+        }
+        localUsername = sanitizeName(username)
+        localWeaponId = weaponId
+        isInMatch = false
+
+        val preflightError = checkRadioPreflight()
+        if (preflightError != null) {
+            Log.w(TAG, "startHosting blocked: $preflightError")
+            _uiState.value = LobbyUiState(
+                role = LobbyRole.IDLE,
+                isRadioIssue = true,
+                errorText = preflightError,
+                statusText = "Wireless radio unavailable"
+            )
+            return
+        }
+
+        val options = AdvertisingOptions.Builder()
+            .setStrategy(Strategy.P2P_STAR)
+            .build()
+
+        hasActiveSession = true
+        _uiState.value = LobbyUiState(
+            role = LobbyRole.HOST,
+            isAdvertising = false,
+            connectedSquad = listOf(localMember(isHost = true, color = PlayerBandColor.RED)),
+            statusText = "Initializing P2P_STAR beacon…"
+        )
+
+        connectionsClient.startAdvertising(
+            encodeEndpointName(localUsername, localWeaponId),
+            SERVICE_ID,
+            connectionLifecycleCallback,
+            options
+        ).addOnSuccessListener {
+            _uiState.update {
+                it.copy(
+                    isAdvertising = true,
+                    isRadioIssue = false,
+                    errorText = null,
+                    statusText = "Broadcasting as $localUsername…"
+                )
+            }
+        }.addOnFailureListener { e ->
+            hasActiveSession = false
+            val radioIssue = isRadioFailure(e)
+            val msg = formatNearbyError(e)
+            if (radioIssue) {
+                Log.w(TAG, "startAdvertising radio unavailable: $msg")
+            } else {
+                Log.e(TAG, "startAdvertising failed", e)
+            }
+            _uiState.update {
+                it.copy(
+                    role = LobbyRole.IDLE,
+                    isAdvertising = false,
+                    isRadioIssue = radioIssue,
+                    connectedSquad = emptyList(),
+                    errorText = msg,
+                    statusText = if (radioIssue) "Wireless radio unavailable" else "Unable to start hosting"
+                )
+            }
+        }
+    }
+
+    fun startJoining(username: String, weaponId: String) {
+        if (hasActiveSession) {
+            stopAll(resetToIdle = false)
+        }
+        localUsername = sanitizeName(username)
+        localWeaponId = weaponId
+        isInMatch = false
+
+        val preflightError = checkRadioPreflight()
+        if (preflightError != null) {
+            Log.w(TAG, "startJoining blocked: $preflightError")
+            _uiState.value = LobbyUiState(
+                role = LobbyRole.IDLE,
+                isRadioIssue = true,
+                errorText = preflightError,
+                statusText = "Wireless radio unavailable"
+            )
+            return
+        }
+
+        val options = DiscoveryOptions.Builder()
+            .setStrategy(Strategy.P2P_STAR)
+            .build()
+
+        hasActiveSession = true
+        _uiState.value = LobbyUiState(
+            role = LobbyRole.CLIENT,
+            isDiscovering = false,
+            connectedSquad = listOf(localMember(isHost = false, color = PlayerBandColor.BLUE)),
+            statusText = "Starting P2P_STAR scanner…"
+        )
+
+        connectionsClient.startDiscovery(
+            SERVICE_ID,
+            endpointDiscoveryCallback,
+            options
+        ).addOnSuccessListener {
+            _uiState.update {
+                it.copy(
+                    isDiscovering = true,
+                    isRadioIssue = false,
+                    errorText = null,
+                    statusText = "Scanning for nearby hosts…"
+                )
+            }
+        }.addOnFailureListener { e ->
+            hasActiveSession = false
+            val radioIssue = isRadioFailure(e)
+            val msg = formatNearbyError(e)
+            if (radioIssue) {
+                Log.w(TAG, "startDiscovery radio unavailable: $msg")
+            } else {
+                Log.e(TAG, "startDiscovery failed", e)
+            }
+            _uiState.update {
+                it.copy(
+                    role = LobbyRole.IDLE,
+                    isDiscovering = false,
+                    isRadioIssue = radioIssue,
+                    connectedSquad = emptyList(),
+                    errorText = msg,
+                    statusText = if (radioIssue) "Wireless radio unavailable" else "Unable to scan nearby"
+                )
+            }
+        }
+    }
+
+    fun sendJoinRequest(endpointId: String) {
+        val target = _uiState.value.discoveredPeers.firstOrNull { it.endpointId == endpointId }
+            ?: return
+
+        _uiState.update { state ->
+            state.copy(
+                pendingOutgoingEndpointId = endpointId,
+                errorText = null,
+                discoveredPeers = state.discoveredPeers.map {
+                    if (it.endpointId == endpointId) it.copy(isRequestSent = true) else it
+                },
+                statusText = "Requesting link with ${target.username}…"
+            )
+        }
+
+        connectionsClient.requestConnection(
+            encodeEndpointName(localUsername, localWeaponId),
+            endpointId,
+            connectionLifecycleCallback
+        ).addOnFailureListener { e ->
+            Log.e(TAG, "requestConnection failed", e)
+            _uiState.update { state ->
+                state.copy(
+                    pendingOutgoingEndpointId = null,
+                    errorText = formatNearbyError(e),
+                    discoveredPeers = state.discoveredPeers.map {
+                        if (it.endpointId == endpointId) it.copy(isRequestSent = false) else it
+                    },
+                    statusText = "Could not reach ${target.username}"
+                )
+            }
+        }
+    }
+
+    fun acceptRequest(endpointId: String) {
+        val req = _uiState.value.incomingRequests.firstOrNull { it.endpointId == endpointId }
+        connectionsClient.acceptConnection(endpointId, payloadCallback)
+            .addOnSuccessListener {
+                _uiState.update { state ->
+                    state.copy(
+                        incomingRequests = state.incomingRequests.filterNot { it.endpointId == endpointId },
+                        statusText = "Linking with ${req?.username ?: "pilot"}…"
+                    )
+                }
+            }
+            .addOnFailureListener { e ->
+                Log.e(TAG, "acceptConnection failed", e)
+                _uiState.update {
+                    it.copy(
+                        incomingRequests = it.incomingRequests.filterNot { r -> r.endpointId == endpointId },
+                        errorText = formatNearbyError(e),
+                        statusText = "Failed to accept request"
+                    )
+                }
+            }
+    }
+
+    fun rejectRequest(endpointId: String) {
+        connectionsClient.rejectConnection(endpointId)
+        _uiState.update { state ->
+            state.copy(
+                incomingRequests = state.incomingRequests.filterNot { it.endpointId == endpointId },
+                statusText = "Request declined"
+            )
+        }
+    }
+
+    fun startMatch() {
+        val state = _uiState.value
+        if (state.role != LobbyRole.HOST || connectedEndpoints.isEmpty()) return
+
+        initializeMatchStateOnHost()
+        isInMatch = true
+        rebuildAndBroadcastHostRoster()
+
+        val startPayload = Payload.fromBytes(CMD_START_MATCH.toByteArray(StandardCharsets.UTF_8))
+        connectionsClient.sendPayload(connectedEndpoints.toList(), startPayload)
+        broadcastHpSnapshot()
+
+        connectionsClient.stopAdvertising()
+        _uiState.update {
+            it.copy(
+                isAdvertising = false,
+                statusText = "Match live!"
+            )
+        }
+        _matchStartedEvent.tryEmit(Unit)
+    }
+
+    /**
+     * Sends damage to a detected enemy player with the attacker's current compass heading
+     * so the host can check ±60° Shield Wall directional blocking.
+     */
+    fun reportHit(
+        targetPlayerId: String,
+        targetName: String,
+        damage: Int,
+        isHeadshot: Boolean,
+        attackerHeadingDeg: Float
+    ) {
+        val currentMatch = _matchState.value
+        if (currentMatch.outcome != MatchOutcome.ACTIVE || currentMatch.myHp <= 0) return
+
+        val role = _uiState.value.role
+        val normalizedHeading = CompassHeadingTracker.normalizeDeg(attackerHeadingDeg)
+        if (role == LobbyRole.HOST) {
+            applyDamageOnHost(
+                targetId = targetPlayerId,
+                damage = damage,
+                isHeadshot = isHeadshot,
+                attackerId = HOST_ID,
+                attackerName = localUsername,
+                attackerHeadingDeg = normalizedHeading
+            )
+        } else {
+            val hostEndpointId = _uiState.value.connectedHostEndpointId ?: return
+            val cmd = "$PREFIX_DMG${sanitizeToken(targetPlayerId)}|$damage|${if (isHeadshot) "1" else "0"}|${sanitizeToken(localUsername)}|${normalizedHeading.toInt()}"
+            connectionsClient.sendPayload(
+                hostEndpointId,
+                Payload.fromBytes(cmd.toByteArray(StandardCharsets.UTF_8))
+            )
+            // Only emit optimistic hit marker if target isn't currently shielded from our angle
+            val targetShield = currentMatch.activeShields[targetPlayerId]
+            val now = SystemClock.elapsedRealtime()
+            val blockedLocally = targetShield != null &&
+                targetShield.expiresAtElapsedMs > now &&
+                CompassHeadingTracker.isShotBlockedByShield(targetShield.headingDeg, normalizedHeading)
+            emitLocalFeedback(
+                HitFeedback(
+                    type = when {
+                        blockedLocally -> HitMarkerType.SHIELD_BLOCKED
+                        isHeadshot -> HitMarkerType.HEADSHOT
+                        else -> HitMarkerType.BODY
+                    },
+                    damage = if (blockedLocally) 0 else damage,
+                    targetName = targetName,
+                    eventId = feedbackSeq.getAndIncrement()
+                )
+            )
+        }
+    }
+
+    /**
+     * Deploys a 6-second directional Shield Wall locked to the player's current compass bearing.
+     * Each player gets 3 uses per match.
+     */
+    fun activateShield(headingDeg: Float): Boolean {
+        val currentMatch = _matchState.value
+        val now = SystemClock.elapsedRealtime()
+        if (currentMatch.outcome != MatchOutcome.ACTIVE || currentMatch.myHp <= 0) return false
+        if (currentMatch.shieldUsesLeft <= 0) return false
+        val existing = currentMatch.activeShields[currentMatch.myPlayerId]
+        if (existing != null && existing.expiresAtElapsedMs > now) return false
+
+        val normalizedHeading = CompassHeadingTracker.normalizeDeg(headingDeg)
+        val expiresAt = now + MatchUiState.SHIELD_DURATION_MS
+        val shield = ActiveShield(
+            playerId = currentMatch.myPlayerId,
+            headingDeg = normalizedHeading,
+            expiresAtElapsedMs = expiresAt
+        )
+
+        _matchState.update { state ->
+            state.copy(
+                shieldUsesLeft = (state.shieldUsesLeft - 1).coerceAtLeast(0),
+                activeShields = state.activeShields + (state.myPlayerId to shield)
+            )
+        }
+
+        val role = _uiState.value.role
+        if (role == LobbyRole.HOST) {
+            hostShieldMap[HOST_ID] = shield
+            val cmd = "$PREFIX_SHIELD$HOST_ID|${normalizedHeading.toInt()}|${MatchUiState.SHIELD_DURATION_MS}"
+            if (connectedEndpoints.isNotEmpty()) {
+                connectionsClient.sendPayload(
+                    connectedEndpoints.toList(),
+                    Payload.fromBytes(cmd.toByteArray(StandardCharsets.UTF_8))
+                )
+            }
+        } else {
+            val hostEndpointId = _uiState.value.connectedHostEndpointId
+            if (hostEndpointId != null) {
+                val cmd = "$PREFIX_SHIELD${sanitizeToken(currentMatch.myPlayerId)}|${normalizedHeading.toInt()}|${MatchUiState.SHIELD_DURATION_MS}"
+                connectionsClient.sendPayload(
+                    hostEndpointId,
+                    Payload.fromBytes(cmd.toByteArray(StandardCharsets.UTF_8))
+                )
+            }
+        }
+        return true
+    }
+
+    /**
+     * Requests a health box heal (host-authoritative, capped at 100 HP).
+     */
+    fun reportHeal(amount: Int) {
+        val currentMatch = _matchState.value
+        if (currentMatch.outcome != MatchOutcome.ACTIVE || currentMatch.myHp <= 0 || amount <= 0) return
+
+        val role = _uiState.value.role
+        if (role == LobbyRole.HOST) {
+            applyHealOnHost(HOST_ID, amount)
+        } else {
+            val hostEndpointId = _uiState.value.connectedHostEndpointId ?: return
+            val cmd = "$PREFIX_HEAL${sanitizeToken(currentMatch.myPlayerId)}|$amount"
+            connectionsClient.sendPayload(
+                hostEndpointId,
+                Payload.fromBytes(cmd.toByteArray(StandardCharsets.UTF_8))
+            )
+            emitLocalFeedback(
+                HitFeedback(
+                    type = HitMarkerType.HEAL,
+                    damage = amount,
+                    eventId = feedbackSeq.getAndIncrement()
+                )
+            )
+        }
+    }
+
+    fun pruneExpiredShields() {
+        val now = SystemClock.elapsedRealtime()
+        hostShieldMap.entries.removeAll { it.value.expiresAtElapsedMs <= now }
+        _matchState.update { state ->
+            if (state.activeShields.values.any { it.expiresAtElapsedMs <= now }) {
+                state.copy(activeShields = state.activeShields.filterValues { it.expiresAtElapsedMs > now })
+            } else {
+                state
+            }
+        }
+    }
+
+    fun setHealthBoxPopup(popup: com.example.model.HealthBoxPopup?) {
+        _matchState.update { it.copy(healthBoxPopup = popup) }
+    }
+
+    fun emitMissFeedback() {
+        emitLocalFeedback(
+            HitFeedback(
+                type = HitMarkerType.MISS,
+                damage = 0,
+                eventId = feedbackSeq.getAndIncrement()
+            )
+        )
+    }
+
+    private fun eliminateOnHost(playerId: String) {
+        if (!isInMatch || (hostHpMap[playerId] ?: 0) <= 0) return
+        if (hostHpMap.values.count { it > 0 } <= 1) return
+        hostHpMap[playerId] = 0
+        updateHostMatchUi()
+        broadcastHpSnapshot()
+        evaluateWinnerOnHost()
+    }
+
+    fun returnToLobbyFromMatch() {
+        val state = _uiState.value
+        if (state.role == LobbyRole.HOST) {
+            // Host leaves the fight but keeps refereeing until the others finish.
+            eliminateOnHost(HOST_ID)
+        } else {
+            val hostEndpointId = state.connectedHostEndpointId
+            if (hostEndpointId != null && _matchState.value.outcome == MatchOutcome.ACTIVE) {
+                connectionsClient.sendPayload(
+                    hostEndpointId,
+                    Payload.fromBytes(CMD_LEFT_MATCH.toByteArray(StandardCharsets.UTF_8))
+                )
+            }
+            isInMatch = false
+        }
+        if (state.role == LobbyRole.HOST) {
+            val options = AdvertisingOptions.Builder()
+                .setStrategy(Strategy.P2P_STAR)
+                .build()
+            connectionsClient.startAdvertising(
+                encodeEndpointName(localUsername, localWeaponId),
+                SERVICE_ID,
+                connectionLifecycleCallback,
+                options
+            ).addOnSuccessListener {
+                _uiState.update {
+                    it.copy(
+                        isAdvertising = true,
+                        statusText = "Hosting squad (${connectedEndpoints.size} linked)"
+                    )
+                }
+            }
+        }
+        _matchState.value = MatchUiState()
+    }
+
+    fun stopAll(resetToIdle: Boolean = true) {
+        if (hasActiveSession) {
+            connectionsClient.stopAdvertising()
+            connectionsClient.stopDiscovery()
+            connectionsClient.stopAllEndpoints()
+            hasActiveSession = false
+        }
+        isInMatch = false
+        connectedEndpoints.clear()
+        peerProfiles.clear()
+        peerColorByEndpoint.clear()
+        hostHpMap.clear()
+        hostShieldMap.clear()
+        assignedPlayerId = null
+        if (resetToIdle) {
+            _uiState.value = LobbyUiState()
+            _matchState.value = MatchUiState()
+        }
+    }
+
+    fun clearError() {
+        _uiState.update { it.copy(errorText = null, isRadioIssue = false) }
+    }
+
+    // --- Host-authoritative match state management ---
+
+    private fun initializeMatchStateOnHost() {
+        hostHpMap.clear()
+        hostShieldMap.clear()
+        hostHpMap[HOST_ID] = MatchUiState.MAX_HP
+        connectedEndpoints.forEach { epId ->
+            hostHpMap[epId] = MatchUiState.MAX_HP
+        }
+        matchHadMultiplePlayers = hostHpMap.size >= 2
+        _matchState.value = MatchUiState(
+            hpByPlayerId = hostHpMap.toMap(),
+            myPlayerId = HOST_ID,
+            myHp = MatchUiState.MAX_HP,
+            outcome = MatchOutcome.ACTIVE,
+            shieldUsesLeft = MatchUiState.MAX_SHIELD_USES,
+            activeShields = emptyMap()
+        )
+    }
+
+    private fun applyDamageOnHost(
+        targetId: String,
+        damage: Int,
+        isHeadshot: Boolean,
+        attackerId: String,
+        attackerName: String,
+        attackerHeadingDeg: Float? = null
+    ) {
+        if (!isInMatch || damage <= 0) return
+        val attackerHp = hostHpMap[attackerId] ?: return
+        if (attackerHp <= 0) return
+        val currentTargetHp = hostHpMap[targetId] ?: return
+        if (currentTargetHp <= 0) return
+
+        val now = SystemClock.elapsedRealtime()
+        hostShieldMap.entries.removeAll { it.value.expiresAtElapsedMs <= now }
+        val targetShield = hostShieldMap[targetId]
+        val targetName = _uiState.value.connectedSquad
+            .firstOrNull { it.id == targetId }?.username ?: "PILOT"
+
+        // Block damage if defender has an active Shield Wall facing the attacker (±60°)
+        if (targetShield != null && attackerHeadingDeg != null &&
+            CompassHeadingTracker.isShotBlockedByShield(targetShield.headingDeg, attackerHeadingDeg)
+        ) {
+            val blockedCmd = "$PREFIX_SHIELD_BLOCKED${sanitizeToken(targetId)}|${sanitizeToken(attackerId)}|${sanitizeToken(targetName)}"
+            if (connectedEndpoints.isNotEmpty()) {
+                connectionsClient.sendPayload(
+                    connectedEndpoints.toList(),
+                    Payload.fromBytes(blockedCmd.toByteArray(StandardCharsets.UTF_8))
+                )
+            }
+            if (attackerId == HOST_ID || targetId == HOST_ID) {
+                emitLocalFeedback(
+                    HitFeedback(
+                        type = HitMarkerType.SHIELD_BLOCKED,
+                        damage = 0,
+                        targetName = targetName,
+                        eventId = feedbackSeq.getAndIncrement()
+                    )
+                )
+            }
+            updateHostMatchUi(eventText = "$targetName SHIELD BLOCKED $attackerName")
+            return
+        }
+
+        val updatedHp = (currentTargetHp - damage).coerceAtLeast(0)
+        hostHpMap[targetId] = updatedHp
+
+        // If host fired the shot, show crisp hit marker on host
+        if (attackerId == HOST_ID) {
+            emitLocalFeedback(
+                HitFeedback(
+                    type = if (isHeadshot) HitMarkerType.HEADSHOT else HitMarkerType.BODY,
+                    damage = damage,
+                    targetName = targetName,
+                    eventId = feedbackSeq.getAndIncrement()
+                )
+            )
+        } else if (targetId == HOST_ID) {
+            emitLocalFeedback(
+                HitFeedback(
+                    type = HitMarkerType.DAMAGE_TAKEN,
+                    damage = damage,
+                    targetName = attackerName,
+                    eventId = feedbackSeq.getAndIncrement()
+                )
+            )
+        }
+
+        val eventText = if (isHeadshot) {
+            "$attackerName HEADSHOT $targetName (-$damage)"
+        } else {
+            "$attackerName hit $targetName (-$damage)"
+        }
+
+        updateHostMatchUi(eventText = eventText)
+        broadcastHpSnapshot(eventText = eventText)
+        evaluateWinnerOnHost()
+    }
+
+    private fun applyHealOnHost(playerId: String, amount: Int) {
+        if (!isInMatch || amount <= 0) return
+        val currentHp = hostHpMap[playerId] ?: return
+        if (currentHp <= 0) return
+
+        val nextHp = (currentHp + amount).coerceAtMost(MatchUiState.MAX_HP)
+        hostHpMap[playerId] = nextHp
+        val gained = nextHp - currentHp
+        val playerName = _uiState.value.connectedSquad
+            .firstOrNull { it.id == playerId }?.username ?: "PILOT"
+
+        if (playerId == HOST_ID) {
+            emitLocalFeedback(
+                HitFeedback(
+                    type = HitMarkerType.HEAL,
+                    damage = gained,
+                    eventId = feedbackSeq.getAndIncrement()
+                )
+            )
+        }
+        val eventText = if (gained > 0) "$playerName healed +$gained HP" else "$playerName at MAX HP"
+        updateHostMatchUi(eventText = eventText)
+        broadcastHpSnapshot(eventText = eventText)
+    }
+
+    private fun evaluateWinnerOnHost() {
+        if (!matchHadMultiplePlayers) return
+        val aliveEntries = hostHpMap.entries.filter { it.value > 0 }
+        if (aliveEntries.size == 1) {
+            val winnerId = aliveEntries.first().key
+            val winnerName = _uiState.value.connectedSquad
+                .firstOrNull { it.id == winnerId }?.username ?: "PILOT"
+            val winnerCmd = "$PREFIX_WINNER${sanitizeToken(winnerId)}|${sanitizeToken(winnerName)}"
+            if (connectedEndpoints.isNotEmpty()) {
+                connectionsClient.sendPayload(
+                    connectedEndpoints.toList(),
+                    Payload.fromBytes(winnerCmd.toByteArray(StandardCharsets.UTF_8))
+                )
+            }
+            applyWinnerLocally(winnerId, winnerName)
+        }
+    }
+
+    private fun updateHostMatchUi(eventText: String? = null) {
+        val myHp = hostHpMap[HOST_ID] ?: 0
+        _matchState.update { state ->
+            val outcome = when {
+                state.outcome == MatchOutcome.WIN -> MatchOutcome.WIN
+                myHp <= 0 -> MatchOutcome.LOSE
+                else -> state.outcome
+            }
+            state.copy(
+                hpByPlayerId = hostHpMap.toMap(),
+                myPlayerId = HOST_ID,
+                myHp = myHp,
+                outcome = outcome,
+                lastEventText = eventText ?: state.lastEventText
+            )
+        }
+    }
+
+    private fun broadcastHpSnapshot(eventText: String = "") {
+        if (connectedEndpoints.isEmpty()) return
+        val serialized = hostHpMap.entries.joinToString(";") { "${sanitizeToken(it.key)}:${it.value}" }
+        val msg = "$PREFIX_HP$serialized|${sanitizeToken(eventText)}"
+        connectionsClient.sendPayload(
+            connectedEndpoints.toList(),
+            Payload.fromBytes(msg.toByteArray(StandardCharsets.UTF_8))
+        )
+    }
+
+    private fun applyWinnerLocally(winnerId: String, winnerName: String) {
+        _matchState.update { state ->
+            val outcome = when {
+                state.myPlayerId == winnerId && state.myHp > 0 -> MatchOutcome.WIN
+                state.myHp <= 0 -> MatchOutcome.LOSE
+                else -> MatchOutcome.LOSE
+            }
+            state.copy(
+                outcome = outcome,
+                winnerName = winnerName,
+                lastEventText = "$winnerName WINS THE MATCH!"
+            )
+        }
+    }
+
+    private fun emitLocalFeedback(feedback: HitFeedback) {
+        _matchState.update { it.copy(lastFeedback = feedback) }
+    }
+
+    // --- Payload handling ---
+
+    private fun handlePayloadMessage(endpointId: String, message: String) {
+        when {
+            message == CMD_START_MATCH -> {
+                isInMatch = true
+                val localId = _uiState.value.connectedSquad
+                    .firstOrNull { it.isLocal }?.id ?: LOCAL_PENDING_ID
+                val initialHp = _uiState.value.connectedSquad
+                    .associate { it.id to MatchUiState.MAX_HP }
+                _matchState.value = MatchUiState(
+                    hpByPlayerId = initialHp,
+                    myPlayerId = localId,
+                    myHp = MatchUiState.MAX_HP,
+                    outcome = MatchOutcome.ACTIVE
+                )
+                _uiState.update { it.copy(statusText = "Match live!") }
+                _matchStartedEvent.tryEmit(Unit)
+            }
+
+            message.startsWith(PREFIX_PROFILE) -> {
+                val body = message.removePrefix(PREFIX_PROFILE)
+                val profile = decodeEndpointName(body)
+                peerProfiles[endpointId] = profile
+                if (_uiState.value.role == LobbyRole.HOST) {
+                    assignUniqueColorIfMissing(endpointId)
+                    rebuildAndBroadcastHostRoster()
+                }
+            }
+
+            message.startsWith(PREFIX_YOU) -> {
+                if (_uiState.value.role == LobbyRole.CLIENT) {
+                    assignedPlayerId = sanitizeToken(message.removePrefix(PREFIX_YOU))
+                }
+            }
+
+            message == CMD_LEFT_MATCH -> {
+                if (_uiState.value.role == LobbyRole.HOST) eliminateOnHost(endpointId)
+            }
+
+            message.startsWith(PREFIX_ROSTER) -> {
+                val body = message.removePrefix(PREFIX_ROSTER)
+                val members = parseRosterPayload(body)
+                if (members.isNotEmpty()) {
+                    _uiState.update { it.copy(connectedSquad = members) }
+                    val myMember = members.firstOrNull { it.isLocal }
+                    if (myMember != null) {
+                        _matchState.update { it.copy(myPlayerId = myMember.id) }
+                    }
+                }
+            }
+
+            message.startsWith(PREFIX_DMG) -> {
+                if (_uiState.value.role != LobbyRole.HOST) return
+                val parts = message.removePrefix(PREFIX_DMG).split("|")
+                if (parts.size < 4) return
+                val targetId = parts[0]
+                val dmg = parts[1].toIntOrNull() ?: return
+                val isHead = parts[2] == "1"
+                val attackerName = parts[3]
+                val attackerHeadingDeg = parts.getOrNull(4)?.toFloatOrNull()
+                applyDamageOnHost(
+                    targetId = targetId,
+                    damage = dmg,
+                    isHeadshot = isHead,
+                    attackerId = endpointId,
+                    attackerName = attackerName,
+                    attackerHeadingDeg = attackerHeadingDeg
+                )
+            }
+
+            message.startsWith(PREFIX_SHIELD) -> {
+                val parts = message.removePrefix(PREFIX_SHIELD).split("|")
+                if (parts.size < 3) return
+                val playerId = parts[0]
+                val headingDeg = parts[1].toFloatOrNull() ?: return
+                val durationMs = (parts[2].toLongOrNull() ?: MatchUiState.SHIELD_DURATION_MS)
+                    .coerceIn(500L, MatchUiState.SHIELD_DURATION_MS)
+                val shield = ActiveShield(
+                    playerId = playerId,
+                    headingDeg = CompassHeadingTracker.normalizeDeg(headingDeg),
+                    expiresAtElapsedMs = SystemClock.elapsedRealtime() + durationMs
+                )
+                if (_uiState.value.role == LobbyRole.HOST) {
+                    hostShieldMap[playerId] = shield
+                    // Relay to all other clients so attackers render the shield wall over this player
+                    val others = connectedEndpoints.filter { it != endpointId }
+                    if (others.isNotEmpty()) {
+                        connectionsClient.sendPayload(
+                            others,
+                            Payload.fromBytes(message.toByteArray(StandardCharsets.UTF_8))
+                        )
+                    }
+                }
+                _matchState.update { state ->
+                    state.copy(activeShields = state.activeShields + (playerId to shield))
+                }
+            }
+
+            message.startsWith(PREFIX_SHIELD_BLOCKED) -> {
+                val parts = message.removePrefix(PREFIX_SHIELD_BLOCKED).split("|")
+                val targetId = parts.getOrNull(0) ?: return
+                val attackerId = parts.getOrNull(1) ?: return
+                val targetName = parts.getOrNull(2) ?: "PILOT"
+                val myId = _matchState.value.myPlayerId
+                if (myId == targetId || myId == attackerId) {
+                    emitLocalFeedback(
+                        HitFeedback(
+                            type = HitMarkerType.SHIELD_BLOCKED,
+                            damage = 0,
+                            targetName = targetName,
+                            eventId = feedbackSeq.getAndIncrement()
+                        )
+                    )
+                }
+            }
+
+            message.startsWith(PREFIX_HEAL) -> {
+                if (_uiState.value.role != LobbyRole.HOST) return
+                val parts = message.removePrefix(PREFIX_HEAL).split("|")
+                val playerId = parts.getOrNull(0) ?: return
+                val amount = (parts.getOrNull(1)?.toIntOrNull() ?: return)
+                    .coerceIn(1, MatchUiState.HEALTH_BOX_HEAL)
+                applyHealOnHost(playerId, amount)
+            }
+
+            message.startsWith(PREFIX_HP) -> {
+                val payloadBody = message.removePrefix(PREFIX_HP)
+                val segments = payloadBody.split("|")
+                val hpPart = segments.getOrNull(0).orEmpty()
+                val eventText = segments.getOrNull(1)?.takeIf { it.isNotBlank() }
+
+                val parsedHp = mutableMapOf<String, Int>()
+                hpPart.split(";").forEach { entry ->
+                    val kv = entry.split(":")
+                    if (kv.size == 2) {
+                        val id = kv[0]
+                        val hp = kv[1].toIntOrNull()
+                        if (id.isNotBlank() && hp != null) {
+                            parsedHp[id] = hp.coerceIn(0, MatchUiState.MAX_HP)
+                        }
+                    }
+                }
+                if (parsedHp.isEmpty()) return
+
+                _matchState.update { state ->
+                    val myId = state.myPlayerId
+                    val prevHp = state.myHp
+                    val newHp = parsedHp[myId] ?: prevHp
+                    val feedback = if (newHp < prevHp) {
+                        HitFeedback(
+                            type = HitMarkerType.DAMAGE_TAKEN,
+                            damage = prevHp - newHp,
+                            eventId = feedbackSeq.getAndIncrement()
+                        )
+                    } else {
+                        state.lastFeedback
+                    }
+                    val outcome = when {
+                        state.outcome == MatchOutcome.WIN -> MatchOutcome.WIN
+                        newHp <= 0 -> MatchOutcome.LOSE
+                        else -> state.outcome
+                    }
+                    state.copy(
+                        hpByPlayerId = parsedHp,
+                        myHp = newHp,
+                        outcome = outcome,
+                        lastFeedback = feedback,
+                        lastEventText = eventText ?: state.lastEventText
+                    )
+                }
+            }
+
+            message.startsWith(PREFIX_WINNER) -> {
+                val parts = message.removePrefix(PREFIX_WINNER).split("|")
+                val winnerId = parts.getOrNull(0) ?: return
+                val winnerName = parts.getOrNull(1) ?: "PILOT"
+                applyWinnerLocally(winnerId, winnerName)
+            }
+        }
+    }
+
+    private fun assignUniqueColorIfMissing(endpointId: String): PlayerBandColor {
+        peerColorByEndpoint[endpointId]?.let { return it }
+        val used = peerColorByEndpoint.values.toMutableSet().apply { add(PlayerBandColor.RED) }
+        val chosen = PlayerBandColor.entries.firstOrNull { it !in used }
+            ?: PlayerBandColor.assignForIndex(peerColorByEndpoint.size + 1)
+        peerColorByEndpoint[endpointId] = chosen
+        return chosen
+    }
+
+    private fun sendProfileToHost(hostEndpointId: String) {
+        val msg = PREFIX_PROFILE + encodeEndpointName(localUsername, localWeaponId)
+        connectionsClient.sendPayload(
+            hostEndpointId,
+            Payload.fromBytes(msg.toByteArray(StandardCharsets.UTF_8))
+        )
+    }
+
+    private fun rebuildAndBroadcastHostRoster() {
+        val roster = buildList {
+            add(localMember(isHost = true, color = PlayerBandColor.RED))
+            connectedEndpoints.forEach { epId ->
+                val profile = peerProfiles[epId]
+                    ?: PeerProfile("PILOT", WeaponCatalog.weapons.first().id)
+                val color = assignUniqueColorIfMissing(epId)
+                add(
+                    SquadMember(
+                        id = epId,
+                        username = profile.username,
+                        weaponId = profile.weaponId,
+                        colorId = color.id,
+                        isHost = false,
+                        isLocal = false
+                    )
+                )
+            }
+        }
+        _uiState.update { it.copy(connectedSquad = roster) }
+
+        if (connectedEndpoints.isNotEmpty()) {
+            val serialized = roster.joinToString(";") { member ->
+                "${sanitizeToken(member.username)}:${sanitizeToken(member.weaponId)}:${if (member.isHost) "1" else "0"}:${sanitizeToken(member.id)}:${sanitizeToken(member.colorId)}"
+            }
+            val payload = Payload.fromBytes((PREFIX_ROSTER + serialized).toByteArray(StandardCharsets.UTF_8))
+            // Tell every phone which roster entry is its own (usernames can be identical).
+            connectedEndpoints.forEach { epId ->
+                connectionsClient.sendPayload(
+                    epId,
+                    Payload.fromBytes((PREFIX_YOU + epId).toByteArray(StandardCharsets.UTF_8))
+                )
+            }
+            connectionsClient.sendPayload(connectedEndpoints.toList(), payload)
+        }
+    }
+
+    private fun parseRosterPayload(body: String): List<SquadMember> {
+        if (body.isBlank()) return emptyList()
+        return body.split(";").mapIndexedNotNull { idx, entry ->
+            val parts = entry.split(":")
+            if (parts.size < 3) return@mapIndexedNotNull null
+            val name = parts[0].ifBlank { "PILOT" }
+            val weaponId = parts[1].ifBlank { WeaponCatalog.weapons.first().id }
+            val isHost = parts[2] == "1"
+            val id = parts.getOrNull(3) ?: if (isHost) HOST_ID else name
+            val colorId = parts.getOrNull(4) ?: PlayerBandColor.assignForIndex(idx).id
+            val myId = assignedPlayerId
+            val isLocal = !isHost &&
+                if (myId != null) id == myId else name.equals(localUsername, ignoreCase = true)
+            SquadMember(
+                id = id,
+                username = name,
+                weaponId = weaponId,
+                colorId = colorId,
+                isHost = isHost,
+                isLocal = isLocal
+            )
+        }
+    }
+
+    private fun localMember(isHost: Boolean, color: PlayerBandColor) = SquadMember(
+        id = if (isHost) HOST_ID else LOCAL_PENDING_ID,
+        username = localUsername,
+        weaponId = localWeaponId,
+        colorId = color.id,
+        isHost = isHost,
+        isLocal = true
+    )
+
+    private fun encodeEndpointName(username: String, weaponId: String): String =
+        "${sanitizeToken(username)}|${sanitizeToken(weaponId)}"
+
+    private fun decodeEndpointName(raw: String): PeerProfile {
+        val parts = raw.split("|")
+        val name = parts.getOrNull(0)?.trim().takeUnless { it.isNullOrEmpty() } ?: "PILOT"
+        val weaponId = parts.getOrNull(1)?.trim().takeUnless { it.isNullOrEmpty() }
+            ?: WeaponCatalog.weapons.first().id
+        return PeerProfile(username = name, weaponId = weaponId)
+    }
+
+    private fun sanitizeName(raw: String): String =
+        raw.trim().replace("|", "").replace(":", "").replace(";", "").take(14).ifBlank { "PILOT" }
+
+    private fun sanitizeToken(raw: String): String =
+        raw.replace("|", "").replace(":", "").replace(";", "").trim()
+
+    private fun checkRadioPreflight(): String? {
+        val btAvailable = NearbyPermissions.isBluetoothAvailable(appContext)
+        val btOn = NearbyPermissions.isBluetoothEnabled(appContext)
+        val wifiOn = NearbyPermissions.isWifiEnabled(appContext)
+        return when {
+            !btAvailable && !wifiOn ->
+                "No Bluetooth radio detected and Wi-Fi is off. Turn on Wi-Fi or test on a real device."
+            btAvailable && !btOn && !wifiOn ->
+                "Turn on Bluetooth and Wi-Fi to host or join nearby players."
+            btAvailable && !btOn ->
+                "Turn on Bluetooth to start a P2P_STAR link."
+            else -> null
+        }
+    }
+
+    private fun isRadioFailure(error: Exception): Boolean {
+        return error is ApiException && (
+            error.statusCode == ConnectionsStatusCodes.STATUS_RADIO_ERROR ||
+                error.statusCode == ConnectionsStatusCodes.STATUS_BLUETOOTH_ERROR
+            )
+    }
+
+    private fun formatNearbyError(error: Exception): String {
+        return when (error) {
+            is ApiException -> when (error.statusCode) {
+                ConnectionsStatusCodes.STATUS_RADIO_ERROR ->
+                    "Radio unavailable (8007). Turn on Bluetooth & Wi-Fi (physical devices required for P2P)."
+                ConnectionsStatusCodes.STATUS_BLUETOOTH_ERROR ->
+                    "Enable Bluetooth and try again."
+                ConnectionsStatusCodes.STATUS_ALREADY_ADVERTISING ->
+                    "Already hosting a beacon."
+                ConnectionsStatusCodes.STATUS_ALREADY_DISCOVERING ->
+                    "Already scanning nearby."
+                ConnectionsStatusCodes.MISSING_PERMISSION_BLUETOOTH_SCAN,
+                ConnectionsStatusCodes.MISSING_PERMISSION_BLUETOOTH_ADVERTISE,
+                ConnectionsStatusCodes.MISSING_PERMISSION_BLUETOOTH_CONNECT,
+                ConnectionsStatusCodes.MISSING_PERMISSION_ACCESS_FINE_LOCATION,
+                ConnectionsStatusCodes.MISSING_PERMISSION_NEARBY_WIFI_DEVICES ->
+                    "Missing required Nearby permission."
+                else -> "Nearby error (${error.statusCode})"
+            }
+            else -> error.localizedMessage ?: "Connection unavailable"
+        }
+    }
+
+    companion object {
+        private const val TAG = "NearbyLobbyManager"
+        private const val SERVICE_ID = "com.aistudio.pulsearena.p2p"
+        const val HOST_ID = "host_node"
+        private const val LOCAL_PENDING_ID = "local_pending"
+        private const val CMD_START_MATCH = "START_MATCH"
+        private const val CMD_LEFT_MATCH = "LEFT_MATCH"
+        private const val PREFIX_YOU = "YOU|"
+        private const val PREFIX_ROSTER = "ROSTER|"
+        private const val PREFIX_PROFILE = "PROFILE|"
+        private const val PREFIX_DMG = "DMG|"
+        private const val PREFIX_HP = "HP|"
+        private const val PREFIX_WINNER = "WINNER|"
+        private const val PREFIX_SHIELD = "SHIELD|"
+        private const val PREFIX_SHIELD_BLOCKED = "SBLK|"
+        private const val PREFIX_HEAL = "HEAL|"
+    }
+}

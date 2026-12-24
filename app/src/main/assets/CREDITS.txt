@@ -1,0 +1,6 @@
+First-person hands and pistol frames are rendered from:
+"FPS pistol animations" by Cransh (https://sketchfab.com/ccransh), licensed CC BY 4.0.
+https://sketchfab.com/3d-models/fps-pistol-animations-0d7a343dcb6f401197a73c91aee93f6d
+http://creativecommons.org/licenses/by/4.0/
+Changes: rendered to 2D animation frames with new camera angles and lighting.
+Source model credits: FP Arms by bumstrum, pistol by raimeiyonke.

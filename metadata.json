@@ -1,0 +1,6 @@
+{
+  "name": "Pulse Arena",
+  "description": "Neon sci-fi landscape loadout selector and local Nearby Connections P2P_STAR multiplayer lobby.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
