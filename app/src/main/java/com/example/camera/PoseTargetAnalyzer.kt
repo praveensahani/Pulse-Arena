@@ -260,17 +260,6 @@ class PoseTargetAnalyzer(
         return bins
     }
 
-    private fun confirmAcrossFrames(target: DetectedTarget): DetectedTarget {
-        val id = target.matchedPlayerId
-        matchStreak = if (id != null && id == lastMatchId) matchStreak + 1 else if (id != null) 1 else 0
-        lastMatchId = id
-        return if (matchStreak >= CONFIRM_FRAMES) {
-            target
-        } else {
-            target.copy(matchedPlayerId = null, matchedUsername = null, matchedColor = null)
-        }
-    }
-
     private fun buildTarget(
         pose: Pose,
         uprightW: Float,
