@@ -112,7 +112,9 @@ class MainActivity : ComponentActivity() {
 
                         AppDestination.Lobby -> {
                             var scanning by remember { mutableStateOf(false) }
-                            androidx.compose.foundation.layout.Box {
+                            com.example.ui.components.ResendScan(lobbyState, viewModel::shareLook)
+                            androidx.compose.foundation.layout.Column {
+                            androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
                             LobbyScreen(
                                 username = appState.username,
                                 selectedWeapon = appState.selectedWeapon,
@@ -142,14 +144,19 @@ class MainActivity : ComponentActivity() {
                                 onDismissError = viewModel::clearLobbyError
                             )
                             if (scanning) {
-                                SelfScan(onScanned = viewModel::shareLook, onClose = { scanning = false })
-                            } else {
+                                SelfScan(
+                                    onScanned = { com.example.ui.components.GameExtras.myScan = it; viewModel.shareLook(it) },
+                                    onClose = { scanning = false }
+                                )
+                            }
+                            }
+                            if (!scanning) {
                                 ScanLobbyButton(
                                     squad = lobbyState.connectedSquad,
                                     onClick = { scanning = true },
                                     modifier = Modifier
-                                        .align(androidx.compose.ui.Alignment.TopCenter)
-                                        .padding(top = 96.dp)
+                                        .align(androidx.compose.ui.Alignment.CenterHorizontally)
+                                        .padding(horizontal = 24.dp, vertical = 10.dp)
                                 )
                             }
                             }

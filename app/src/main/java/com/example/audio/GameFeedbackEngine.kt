@@ -63,8 +63,9 @@ class GameFeedbackEngine(context: Context) {
         }
     }
 
-    fun playFire() {
-        playPcm(firePcm, volume = 0.72f)
+    fun playFire(fireRateMs: Long = 250L) {
+        // Slow heavy guns sound deeper, fast guns sharper.
+        playPcm(firePcm, volume = 0.72f, pitch = (500f / (fireRateMs + 250f)).coerceIn(0.55f, 1.5f))
         vibrateOneShot(durationMs = 48L, amplitude = 255)
     }
 
@@ -102,7 +103,7 @@ class GameFeedbackEngine(context: Context) {
         vibrateOneShot(durationMs = 38L, amplitude = 220)
     }
 
-    private fun playPcm(pcm: ShortArray?, volume: Float) {
+    private fun playPcm(pcm: ShortArray?, volume: Float, pitch: Float = 1f) {
         if (released || pcm == null) return
         audioExecutor.execute {
             if (released) return@execute
@@ -122,9 +123,10 @@ class GameFeedbackEngine(context: Context) {
 
                 track.write(pcm, 0, pcm.size)
                 track.setVolume(volume)
+                track.playbackRate = (SAMPLE_RATE * pitch).toInt()
                 track.play()
 
-                val durationMs = (pcm.size * 1000L / SAMPLE_RATE) + 60L
+                val durationMs = (pcm.size * 1000L / SAMPLE_RATE / pitch).toLong() + 60L
                 Thread.sleep(durationMs)
                 track.stop()
                 track.release()

@@ -260,6 +260,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         if (zone != null && targetId != null) {
             val isHeadshot = zone.isHeadshot
             val dmg = if (isHeadshot) weapon.damagePoints * 2 else weapon.damagePoints
+            com.example.ui.components.GameExtras.showDamage(dmg, isHeadshot)
             lobbyManager.reportHit(
                 targetPlayerId = targetId,
                 targetName = targetName,

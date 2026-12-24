@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import com.example.ui.components.GameExtras
+import androidx.compose.ui.draw.alpha
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.rememberUpdatedState
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.SystemClock
@@ -219,7 +223,7 @@ fun MatchScreen(
     val muzzleFlash = remember { Animatable(0f) }
     LaunchedEffect(weaponHud.muzzleFlashSeq) {
         if (weaponHud.muzzleFlashSeq > 0L) {
-            feedbackEngine.playFire()
+            feedbackEngine.playFire(weapon.fireRateMs.toLong())
             muzzleFlash.snapTo(0.45f)
             muzzleFlash.animateTo(0f, animationSpec = tween(140))
         }
@@ -562,7 +566,7 @@ fun MatchScreen(
                                     )
                                 }
                                 Text(
-                                    text = "${enemy.username.take(6)} $hp",
+                                    text = enemy.username.take(6),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (hp > 0) IceWhite else MutedSteel,
                                     maxLines = 1
@@ -572,18 +576,23 @@ fun MatchScreen(
                     }
                 }
 
-                // RIGHT SIDE CONTROLS: [Scope 2x | Shield Wall], Fire, Reload
                 Column(
                     modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 4.dp),
+                        .align(Alignment.CenterStart)
+                        .padding(start = 4.dp)
+                        .alpha(0.8f),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    TacticalCircleButton(
+                        label = "TORCH",
+                        icon = Icons.Default.CenterFocusStrong,
+                        accentColor = if (GameExtras.torchOn) NeonCyan else IceWhite,
+                        isActive = GameExtras.torchOn,
+                        sizeDp = 52,
+                        onClick = { GameExtras.torchOn = !GameExtras.torchOn },
+                        testTag = "match_torch_button"
+                    )
                         ShieldWallButton(
                             usesLeft = matchState.shieldUsesLeft,
                             isActive = myShield != null,
@@ -606,8 +615,19 @@ fun MatchScreen(
                             onClick = onToggleScope,
                             testTag = "match_scope_button"
                         )
-                    }
+                }
 
+                DamagePopup(Modifier.align(Alignment.Center).padding(start = 90.dp, bottom = 90.dp))
+
+                // RIGHT SIDE CONTROLS: [Scope 2x | Shield Wall], Fire, Reload
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 4.dp)
+                        .alpha(0.8f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     // Primary Fire trigger
                     FireTriggerButton(
                         accentColor = when {
@@ -712,6 +732,10 @@ private fun CameraPoseViewport(
     val analyzerExecutor = remember { Executors.newSingleThreadExecutor() }
     val analyzer = remember { PoseTargetAnalyzer(onTargetDetected) }
     var cameraRef by remember { mutableStateOf<Camera?>(null) }
+    LaunchedEffect(GameExtras.torchOn, cameraRef) {
+        cameraRef?.cameraControl?.enableTorch(GameExtras.torchOn)
+    }
+    DisposableEffect(Unit) { onDispose { GameExtras.torchOn = false } }
 
     LaunchedEffect(remotePlayers) {
         analyzer.updateRemotePlayers(remotePlayers)
@@ -866,7 +890,7 @@ private fun PoseHitboxOverlay(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "${target.matchedUsername} • $enemyHp HP",
+                        text = "${target.matchedUsername}",
                         style = MaterialTheme.typography.labelSmall,
                         color = boxColor,
                         maxLines = 1
@@ -984,6 +1008,17 @@ private fun FireTriggerButton(
         label = "fire_scale"
     )
     val effective = if (enabled) accentColor else MutedSteel
+
+    val fire by rememberUpdatedState(onClick)
+    LaunchedEffect(pressed) {
+        if (pressed) {
+            kotlinx.coroutines.delay(220)
+            while (true) {
+                fire()
+                kotlinx.coroutines.delay(40)
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -1368,5 +1403,24 @@ private fun MatchOutcomeOverlay(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DamagePopup(modifier: Modifier) {
+    val rise = remember { Animatable(1f) }
+    LaunchedEffect(GameExtras.damageSeq) {
+        if (GameExtras.damageSeq > 0L) {
+            rise.snapTo(0f)
+            rise.animateTo(1f, tween(700))
+        }
+    }
+    if (rise.value < 1f) {
+        Text(
+            text = GameExtras.damageText,
+            style = MaterialTheme.typography.titleMedium,
+            color = if (GameExtras.damageHead) Color(0xFFFFD21F) else Color.White,
+            modifier = modifier.offset(y = (-40 * rise.value).dp).alpha(1f - rise.value)
+        )
     }
 }

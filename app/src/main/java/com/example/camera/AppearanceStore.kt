@@ -86,7 +86,7 @@ object AppearanceStore {
 
     fun get(playerId: String): Look? = looks[playerId]
 
-    fun clear() {
+    fun clear() { // room data only; own scan is kept in GameExtras
         looks.clear()
         seen = null
         version++
