@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.components.GameSettings
+import com.example.ui.components.hudPosition
 import com.example.ui.components.GameExtras
 import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.layout.offset
@@ -223,7 +225,7 @@ fun MatchScreen(
     val muzzleFlash = remember { Animatable(0f) }
     LaunchedEffect(weaponHud.muzzleFlashSeq) {
         if (weaponHud.muzzleFlashSeq > 0L) {
-            feedbackEngine.playFire(weapon.fireRateMs.toLong())
+            com.example.audio.GunSounds.play(weapon.id)
             muzzleFlash.snapTo(0.45f)
             muzzleFlash.animateTo(0f, animationSpec = tween(140))
         }
@@ -316,11 +318,13 @@ fun MatchScreen(
 
         // --- LAYER 2: Pose Hitboxes & Matched Player Tag Overlay ---
         if (hasCameraPermission && matchState.outcome == MatchOutcome.ACTIVE) {
+            if (GameSettings.hitBox) {
             PoseHitboxOverlay(
                 target = detectedTarget,
                 hpByPlayerId = matchState.hpByPlayerId,
                 modifier = Modifier.fillMaxSize()
             )
+            }
             // Show Shield Wall barrier directly over the shielded defender on the attacker's screen
             if (enemyShield != null) {
                 val enemyRemaining = ((enemyShield.expiresAtElapsedMs - nowElapsedMs) / 1000f).coerceAtLeast(0f)
@@ -576,14 +580,8 @@ fun MatchScreen(
                     }
                 }
 
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(start = 4.dp)
-                        .alpha(0.8f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+                if (GameSettings.torchButton) {
+                Box(Modifier.hudPosition("torch").alpha(0.8f)) {
                     TacticalCircleButton(
                         label = "TORCH",
                         icon = Icons.Default.CenterFocusStrong,
@@ -593,7 +591,10 @@ fun MatchScreen(
                         onClick = { GameExtras.torchOn = !GameExtras.torchOn },
                         testTag = "match_torch_button"
                     )
-                        ShieldWallButton(
+                }
+                }
+                Box(Modifier.hudPosition("shield").alpha(0.8f)) {
+                    ShieldWallButton(
                             usesLeft = matchState.shieldUsesLeft,
                             isActive = myShield != null,
                             remainingSec = myShieldRemainingSec,
@@ -605,8 +606,9 @@ fun MatchScreen(
                             },
                             testTag = "match_shield_button"
                         )
-
-                        TacticalCircleButton(
+                }
+                Box(Modifier.hudPosition("scope").alpha(0.8f)) {
+                    TacticalCircleButton(
                             label = stringResource(R.string.match_scope),
                             icon = Icons.Default.CenterFocusStrong,
                             accentColor = if (weaponHud.isScoped) NeonCyan else IceWhite,
@@ -616,19 +618,7 @@ fun MatchScreen(
                             testTag = "match_scope_button"
                         )
                 }
-
-                DamagePopup(Modifier.align(Alignment.Center).padding(start = 90.dp, bottom = 90.dp))
-
-                // RIGHT SIDE CONTROLS: [Scope 2x | Shield Wall], Fire, Reload
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 4.dp)
-                        .alpha(0.8f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    // Primary Fire trigger
+                Box(Modifier.hudPosition("fire").alpha(0.8f)) {
                     FireTriggerButton(
                         accentColor = when {
                             enemyShieldBlockedFromAngle -> NeonCyan
@@ -639,8 +629,8 @@ fun MatchScreen(
                         cooldownProgress = weaponHud.fireCooldownProgress,
                         onClick = { onFire(currentHeadingDeg) }
                     )
-
-                    // Reload button with animated ring progress
+                }
+                Box(Modifier.hudPosition("reload").alpha(0.8f)) {
                     ReloadCircleButton(
                         isReloading = weaponHud.isReloading,
                         progress = weaponHud.reloadProgress,
@@ -648,6 +638,10 @@ fun MatchScreen(
                         enabled = !weaponHud.isReloading && weaponHud.ammo < weaponHud.maxAmmo,
                         onClick = onReload
                     )
+                }
+
+                if (GameSettings.damageNumbers) {
+                    DamagePopup(Modifier.align(Alignment.Center).padding(start = 90.dp, bottom = 90.dp))
                 }
 
                 // BOTTOM HUD: Health Bar (100 HP) + Ammo Count

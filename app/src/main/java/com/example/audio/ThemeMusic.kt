@@ -17,7 +17,10 @@ object ThemeMusic {
         if (player == null) {
             player = MediaPlayer.create(context.applicationContext, R.raw.theme_song)?.apply { isLooping = true }
         }
-        if (enabled) player?.start()
+        if (enabled) {
+            setInMatch(false)
+            player?.start()
+        }
     }
 
     fun pause() {
@@ -31,7 +34,7 @@ object ThemeMusic {
 
     /** Quieter during a match so gun sounds stay clear. */
     fun setInMatch(inMatch: Boolean) {
-        val volume = if (inMatch) 0.2f else 1f
+        val volume = (if (inMatch) 0.2f else 1f) * com.example.ui.components.GameSettings.musicVolume
         player?.setVolume(volume, volume)
     }
 }

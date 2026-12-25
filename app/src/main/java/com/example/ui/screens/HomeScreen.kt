@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -181,7 +182,13 @@ fun HomeScreen(
                     )
                 }
 
-                com.example.ui.components.MusicDisc()
+                var showSettings by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+                androidx.compose.material3.IconButton(onClick = { showSettings = true }) {
+                    androidx.compose.material3.Icon(
+                        androidx.compose.material.icons.Icons.Filled.Settings, "Settings", tint = IceWhite
+                    )
+                }
+                if (showSettings) com.example.ui.components.SettingsDialog { showSettings = false }
 
                 CallsignInputStrip(
                     username = username,

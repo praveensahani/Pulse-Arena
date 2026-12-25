@@ -433,7 +433,7 @@ fun SoloScreen(
         lastShotMs = now
         shotSeq++
         ammo = (ammo - 1).coerceAtLeast(0)
-        feedbackEngine.playFire()
+        com.example.audio.GunSounds.play(weapon.id)
 
         scope.launch {
             muzzleFlash.snapTo(0.45f)

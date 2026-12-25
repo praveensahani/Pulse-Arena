@@ -177,9 +177,12 @@ fun FirstPersonGun(
         val dy = slideY + sin(breath * 2f) * sway * size.height +
             kick * (if (aiming) 0.018f else 0.04f) * size.height
 
+        val sightX = if (aiming) 41f * s else 0f
+        val sightY = if (aiming) -4f * s else 0f
+
         if (image != null && box != null) {
             withTransform({
-                translate(dx, dy)
+                translate(dx + sightX, dy + sightY)
                 val grow = 1f + kick * (if (aiming) 0.03f else 0.07f)
                 scale(
                     scaleX = grow,
