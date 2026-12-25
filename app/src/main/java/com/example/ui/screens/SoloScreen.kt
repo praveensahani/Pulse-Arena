@@ -616,6 +616,7 @@ fun SoloScreen(
                 // First-person hands + gun
                 if (!isMatchEnded) {
                     FirstPersonGun(
+                        weaponId = weapon.id,
                         shotSeq = shotSeq,
                         isReloading = isReloading,
                         reloadProgress = reloadProgress,

@@ -28,10 +28,32 @@ object GunSounds {
             "pulse_shotgun" to soundPool.load(app, R.raw.gun_shotgun, 1),
             "nova_sniper" to soundPool.load(app, R.raw.gun_sniper, 1)
         )
+        reload = soundPool.load(app, R.raw.gun_reload, 1)
+        vibrator = app.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
         pool = soundPool
     }
 
+    private var reload = 0
+    private var vibrator: android.os.Vibrator? = null
+
+    fun playReload() {
+        pool?.play(reload, 1f, 1f, 1, 0, 1f)
+    }
+
     fun play(weaponId: String) {
+        // Heavier guns shake longer and harder.
+        val (ms, power) = when (weaponId) {
+            "rail_pistol" -> 22L to 110
+            "nova_sniper" -> 140L to 255
+            "pulse_shotgun" -> 100L to 230
+            else -> 45L to 180
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            vibrator?.vibrate(android.os.VibrationEffect.createOneShot(ms, power))
+        } else {
+            @Suppress("DEPRECATION")
+            vibrator?.vibrate(ms)
+        }
         val id = ids[weaponId] ?: return
         val v = com.example.ui.components.GameSettings.gunVolume
         pool?.play(id, v, v, 1, 0, 1f)

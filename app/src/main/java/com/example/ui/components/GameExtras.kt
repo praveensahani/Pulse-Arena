@@ -6,6 +6,7 @@ import kotlinx.coroutines.delay
 
 /** Screen state that lives as long as the app process. */
 object GameExtras {
+    var recoil by mutableStateOf(androidx.compose.ui.geometry.Offset.Zero)
     var torchOn by mutableStateOf(false)
     var damageText by mutableStateOf("")
     var damageHead by mutableStateOf(false)

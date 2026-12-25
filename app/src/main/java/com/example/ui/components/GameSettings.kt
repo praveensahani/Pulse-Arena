@@ -118,6 +118,10 @@ fun SettingsDialog(onClose: () -> Unit) {
                 Toggle("Damage numbers", GameSettings.damageNumbers) { GameSettings.damageNumbers = it }
                 Toggle("Torch button", GameSettings.torchButton) { GameSettings.torchButton = it }
                 Button(onClick = { editingHud = true }, modifier = Modifier.fillMaxWidth()) { Text("Custom HUD") }
+                Text(
+                    "Credits: MP5 by berkanguven, AK-47 by lokeig (CC BY-NC), FPS animations by Cransh. Sketchfab, CC BY 4.0.",
+                    style = MaterialTheme.typography.labelSmall
+                )
                 OutlinedButton(onClick = close, modifier = Modifier.fillMaxWidth()) { Text("Save aur band karein") }
             }
         }

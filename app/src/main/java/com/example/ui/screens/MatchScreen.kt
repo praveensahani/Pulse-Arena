@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.ui.graphics.graphicsLayer
 import com.example.ui.components.GameSettings
 import com.example.ui.components.hudPosition
 import com.example.ui.components.GameExtras
@@ -222,6 +223,9 @@ fun MatchScreen(
         CompassHeadingTracker.isShotBlockedByShield(enemyShield.headingDeg, currentHeadingDeg)
 
     // Animated screen-edge flash for firing / taking damage / healing / shield block
+    LaunchedEffect(weaponHud.isReloading) {
+        if (weaponHud.isReloading) com.example.audio.GunSounds.playReload()
+    }
     val muzzleFlash = remember { Animatable(0f) }
     LaunchedEffect(weaponHud.muzzleFlashSeq) {
         if (weaponHud.muzzleFlashSeq > 0L) {
@@ -352,6 +356,7 @@ fun MatchScreen(
         // --- LAYER 2D: First-person hands + gun ---
         if (hasCameraPermission && matchState.outcome == MatchOutcome.ACTIVE) {
             FirstPersonGun(
+                weaponId = weapon.id,
                 shotSeq = weaponHud.muzzleFlashSeq,
                 isReloading = weaponHud.isReloading,
                 reloadProgress = weaponHud.reloadProgress,
@@ -376,6 +381,10 @@ fun MatchScreen(
 
         // --- LAYER 3: Center Crosshair + Hit Marker ---
         if (hasCameraPermission && matchState.outcome == MatchOutcome.ACTIVE) {
+            Box(Modifier.fillMaxSize().graphicsLayer {
+                translationX = GameExtras.recoil.x
+                translationY = GameExtras.recoil.y
+            }, contentAlignment = Alignment.Center) {
             CrosshairOverlay(
                 isScoped = weaponHud.isScoped,
                 reticleColor = activeReticleColor,
@@ -383,6 +392,7 @@ fun MatchScreen(
                 hitMarker = visibleHitMarker,
                 modifier = Modifier.fillMaxSize()
             )
+            }
         }
 
         // --- LAYER 4: Subtle Muzzle, Damage, Heal & Shield Block Flashes ---
