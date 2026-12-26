@@ -208,6 +208,14 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                // First launch only; the loading screen is drawn above it.
+                var accepted by rememberSaveable { mutableStateOf(com.example.ui.components.Consent.isAccepted(context)) }
+                var needAccess by rememberSaveable { mutableStateOf(!com.example.ui.components.hasGameAccess(context)) }
+                if (!accepted) com.example.ui.components.ConsentScreen { accepted = true }
+                else if (needAccess) com.example.ui.components.GameAccessScreen {
+                    needAccess = false
+                    viewModel.refreshPermissionState()
+                }
                 if (loading) LoadingScreen {
                     loading = false
                     com.example.audio.ThemeMusic.ready = true

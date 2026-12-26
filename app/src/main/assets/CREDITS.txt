@@ -4,3 +4,8 @@ https://sketchfab.com/3d-models/fps-pistol-animations-0d7a343dcb6f401197a73c91ae
 http://creativecommons.org/licenses/by/4.0/
 Changes: rendered to 2D animation frames with new camera angles and lighting.
 Source model credits: FP Arms by bumstrum, pistol by raimeiyonke.
+
+"Handgun" by Wilbruh (https://sketchfab.com/mirz1911), licensed CC BY 4.0.
+https://sketchfab.com/3d-models/handgun-eca27ed7524c44959cedf68186b10ad8
+http://creativecommons.org/licenses/by/4.0/
+Changes: baked to a single static mesh, base colour texture resized, new lighting (assets/models).

@@ -53,14 +53,15 @@ jobs:
         run: sed -i "s/versionCode = 1$/versionCode = ${{ github.run_number }}/; s/versionName = \"1.0\"/versionName = \"1.0.${{ github.run_number }}\"/" app/build.gradle.kts
 
       - name: Build release APK
-        run: gradle :app:assembleRelease --no-configuration-cache --stacktrace
+        run: gradle :app:assembleRelease :app:bundleRelease --no-configuration-cache --stacktrace
 
       - name: Publish to Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/release/app-release.apk pulse-arena.apk
-          gh release create "v1.0.${{ github.run_number }}" pulse-arena.apk \
+          cp app/build/outputs/bundle/release/app-release.aab pulse-arena.aab
+          gh release create "v1.0.${{ github.run_number }}" pulse-arena.apk pulse-arena.aab \
             --target "$GITHUB_SHA" \
             --title "Pulse Arena v1.0.${{ github.run_number }}" \
             --notes "Automatic APK build"
