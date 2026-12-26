@@ -50,6 +50,7 @@ fun FirstPersonGun(
     val gun = when (weaponId) {
         "rail_pistol" -> "mp5"
         "nova_sniper" -> "sniper"
+        "pulse_shotgun" -> "pistol"
         else -> "ak"
     }
     var frames by remember { mutableStateOf(emptyMap<String, Frame>()) }

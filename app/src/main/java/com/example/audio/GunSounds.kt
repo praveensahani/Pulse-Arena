@@ -24,8 +24,8 @@ object GunSounds {
             .build()
         ids = mapOf(
             "plasma_rifle" to soundPool.load(app, R.raw.gun_rifle, 1),
-            "rail_pistol" to soundPool.load(app, R.raw.gun_pistol, 1),
-            "pulse_shotgun" to soundPool.load(app, R.raw.gun_shotgun, 1),
+            "rail_pistol" to soundPool.load(app, R.raw.gun_mp5, 1),
+            "pulse_shotgun" to soundPool.load(app, R.raw.gun_pistol, 1),
             "nova_sniper" to soundPool.load(app, R.raw.gun_sniper, 1)
         )
         reload = soundPool.load(app, R.raw.gun_reload, 1)
@@ -36,6 +36,13 @@ object GunSounds {
     private var reload = 0
     private var vibrator: android.os.Vibrator? = null
 
+    /** Light tap, used when the gun is changed. */
+    fun tick() {
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            vibrator?.vibrate(android.os.VibrationEffect.createOneShot(25L, 90))
+        }
+    }
+
     fun playReload() {
         pool?.play(reload, 1f, 1f, 1, 0, 1f)
     }
@@ -45,7 +52,7 @@ object GunSounds {
         val (ms, power) = when (weaponId) {
             "rail_pistol" -> 22L to 110
             "nova_sniper" -> 140L to 255
-            "pulse_shotgun" -> 100L to 230
+            "pulse_shotgun" -> 60L to 200
             else -> 45L to 180
         }
         if (android.os.Build.VERSION.SDK_INT >= 26) {

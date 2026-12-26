@@ -13,7 +13,15 @@ object ThemeMusic {
     var enabled by mutableStateOf(true)
         private set
 
+    /** True once the loading screen has finished. */
+    var ready = false
+
+    fun restore(on: Boolean) {
+        enabled = on
+    }
+
     fun start(context: Context) {
+        if (!ready) return
         if (player == null) {
             player = MediaPlayer.create(context.applicationContext, R.raw.theme_song)?.apply { isLooping = true }
         }
@@ -29,6 +37,7 @@ object ThemeMusic {
 
     fun toggle() {
         enabled = !enabled
+        com.example.ui.components.GameSettings.save()
         if (enabled) player?.start() else pause()
     }
 

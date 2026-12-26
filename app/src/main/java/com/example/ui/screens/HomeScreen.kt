@@ -124,6 +124,7 @@ fun HomeScreen(
     // Sync pager swipes back to ViewModel
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.currentPage }.collect { page ->
+            if (page != selectedWeaponIndex) com.example.audio.GunSounds.tick()
             onWeaponSelected(page)
         }
     }

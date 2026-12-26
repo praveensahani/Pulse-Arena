@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         com.example.audio.ThemeMusic.pause()
+        com.example.ui.components.GameSettings.save()
         super.onStop()
     }
 
@@ -165,6 +166,9 @@ class MainActivity : ComponentActivity() {
                             }
                             }
                             if (!scanning) {
+                                com.example.ui.components.OnlinePanel(viewModel::startOnline)
+                            }
+                            if (!scanning) {
                                 ScanLobbyButton(
                                     squad = lobbyState.connectedSquad,
                                     onClick = { scanning = true },
@@ -204,7 +208,11 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                if (loading) LoadingScreen { loading = false }
+                if (loading) LoadingScreen {
+                    loading = false
+                    com.example.audio.ThemeMusic.ready = true
+                    com.example.audio.ThemeMusic.start(this@MainActivity)
+                }
                 com.example.ui.components.LocationDialog()
                 LaunchedEffect(appState.destination) {
                     com.example.audio.ThemeMusic.setInMatch(appState.destination == AppDestination.Match)

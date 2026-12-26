@@ -13,8 +13,8 @@ object GameExtras {
     var damageSeq by mutableLongStateOf(0L)
     var myScan: String? = null
 
-    fun showDamage(amount: Int, head: Boolean) {
-        damageText = "-$amount"
+    fun showDamage(amount: Int, head: Boolean, name: String) {
+        damageText = "$name  -$amount"
         damageHead = head
         damageSeq++
     }

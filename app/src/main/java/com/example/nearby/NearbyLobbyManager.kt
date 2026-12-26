@@ -216,6 +216,97 @@ class NearbyLobbyManager(context: Context) {
         }
 
         override fun onConnectionResult(endpointId: String, result: ConnectionResolution) {
+            handleResult(endpointId, result.status.statusCode)
+        }
+
+        override fun onDisconnected(endpointId: String) {
+            handleDisconnected(endpointId)
+        }
+    }
+
+    /** The host vanished mid-match: the successor takes over, the others reconnect to it. */
+    private fun migrateHost() {
+        val me = assignedPlayerId ?: return
+        val successor = successorId ?: return
+        successorId = null
+        val squad = _uiState.value.connectedSquad.filterNot { it.isHost }
+        connectionsClient.stopAllEndpoints()
+        connectedEndpoints.clear()
+        mainHandler.removeCallbacksAndMessages(null)
+
+        if (me == successor) {
+            val mine = squad.firstOrNull { it.id == me }
+            hostColor = mine?.bandColor ?: PlayerBandColor.RED
+            pendingRejoin.clear()
+            squad.filter { it.id != me }.forEach { pendingRejoin[it.id] = it }
+
+            hostHpMap.clear()
+            hostHpMap.putAll(_matchState.value.hpByPlayerId.filterKeys { it != HOST_ID })
+            hostHpMap[HOST_ID] = hostHpMap.remove(me) ?: _matchState.value.myHp
+            hostShieldMap.clear()
+            isInMatch = true
+            matchHadMultiplePlayers = true
+            assignedPlayerId = null
+            AppearanceStore.rename(me, HOST_ID)
+
+            _uiState.update {
+                it.copy(
+                    role = LobbyRole.HOST,
+                    connectedHostEndpointId = null,
+                    connectedSquad = listOf(localMember(isHost = true, color = hostColor)),
+                    statusText = "You are the new host"
+                )
+            }
+            _matchState.update { it.copy(myPlayerId = HOST_ID, lastEventText = "YOU ARE THE NEW HOST") }
+            updateHostMatchUi()
+            connectionsClient.startAdvertising(
+                encodeEndpointName("~$roomTag", localWeaponId),
+                SERVICE_ID,
+                connectionLifecycleCallback,
+                AdvertisingOptions.Builder().setStrategy(Strategy.P2P_STAR).build()
+            ).addOnFailureListener { e -> Log.e(TAG, "Migration advertising failed", e) }
+
+            // Players who never come back are out.
+            mainHandler.postDelayed({
+                pendingRejoin.keys.forEach { hostHpMap[it] = 0 }
+                pendingRejoin.clear()
+                updateHostMatchUi()
+                broadcastHpSnapshot()
+                evaluateWinnerOnHost()
+            }, 20_000L)
+        } else {
+            rejoinId = me
+            migratingClient = true
+            _uiState.update { it.copy(connectedHostEndpointId = null, statusText = "Host left, reconnecting…") }
+            _matchState.update { it.copy(lastEventText = "HOST LEFT, RECONNECTING…") }
+            connectionsClient.stopDiscovery()
+            connectionsClient.startDiscovery(
+                SERVICE_ID,
+                endpointDiscoveryCallback,
+                DiscoveryOptions.Builder().setStrategy(Strategy.P2P_STAR).build()
+            ).addOnFailureListener { e -> Log.e(TAG, "Migration discovery failed", e) }
+            mainHandler.postDelayed({
+                if (migratingClient) {
+                    migratingClient = false
+                    connectionsClient.stopDiscovery()
+                    _matchState.update { it.copy(lastEventText = "NEW HOST NOT FOUND") }
+                }
+            }, 20_000L)
+        }
+    }
+
+    fun syncLocalProfile(username: String, weaponId: String) {
+        localUsername = sanitizeName(username)
+        localWeaponId = weaponId
+        val currentState = _uiState.value
+        if (currentState.role == LobbyRole.HOST) {
+            rebuildAndBroadcastHostRoster()
+        } else if (currentState.connectedHostEndpointId != null) {
+            sendProfileToHost(currentState.connectedHostEndpointId)
+        }
+    }
+
+    private fun handleResult(endpointId: String, statusCode: Int) {
             val profile = peerProfiles[endpointId]
                 ?: PeerProfile("PILOT", WeaponCatalog.weapons.first().id)
             _uiState.update { current ->
@@ -224,7 +315,7 @@ class NearbyLobbyManager(context: Context) {
                 )
             }
 
-            when (result.status.statusCode) {
+            when (statusCode) {
                 ConnectionsStatusCodes.STATUS_OK -> {
                     connectedEndpoints.add(endpointId)
                     if (migratingClient) {
@@ -316,7 +407,7 @@ class NearbyLobbyManager(context: Context) {
                             discoveredPeers = state.discoveredPeers.map {
                                 if (it.endpointId == endpointId) it.copy(isRequestSent = false) else it
                             },
-                            errorText = "Connection failed (${result.status.statusCode})",
+                            errorText = "Connection failed (${statusCode})",
                             statusText = "Link attempt failed"
                         )
                     }
@@ -324,7 +415,7 @@ class NearbyLobbyManager(context: Context) {
             }
         }
 
-        override fun onDisconnected(endpointId: String) {
+    private fun handleDisconnected(endpointId: String) {
             val lostName = peerProfiles[endpointId]?.username ?: "Pilot"
             connectedEndpoints.remove(endpointId)
             peerColorByEndpoint.remove(endpointId)
@@ -345,7 +436,7 @@ class NearbyLobbyManager(context: Context) {
             } else {
                 val wasHost = _uiState.value.connectedHostEndpointId == endpointId
                 val match = _matchState.value
-                if (wasHost && successorId != null && match.outcome == MatchOutcome.ACTIVE &&
+                if (wasHost && online == null && successorId != null && match.outcome == MatchOutcome.ACTIVE &&
                     match.hpByPlayerId.isNotEmpty()
                 ) {
                     migrateHost()
@@ -371,88 +462,101 @@ class NearbyLobbyManager(context: Context) {
                 }
             }
         }
-    }
 
-    /** The host vanished mid-match: the successor takes over, the others reconnect to it. */
-    private fun migrateHost() {
-        val me = assignedPlayerId ?: return
-        val successor = successorId ?: return
-        successorId = null
-        val squad = _uiState.value.connectedSquad.filterNot { it.isHost }
-        connectionsClient.stopAllEndpoints()
-        connectedEndpoints.clear()
-        mainHandler.removeCallbacksAndMessages(null)
+    private var online: OnlineLink? = null
 
-        if (me == successor) {
-            val mine = squad.firstOrNull { it.id == me }
-            hostColor = mine?.bandColor ?: PlayerBandColor.RED
-            pendingRejoin.clear()
-            squad.filter { it.id != me }.forEach { pendingRejoin[it.id] = it }
-
-            hostHpMap.clear()
-            hostHpMap.putAll(_matchState.value.hpByPlayerId.filterKeys { it != HOST_ID })
-            hostHpMap[HOST_ID] = hostHpMap.remove(me) ?: _matchState.value.myHp
-            hostShieldMap.clear()
-            isInMatch = true
-            matchHadMultiplePlayers = true
-            assignedPlayerId = null
-            AppearanceStore.rename(me, HOST_ID)
-
-            _uiState.update {
-                it.copy(
-                    role = LobbyRole.HOST,
-                    connectedHostEndpointId = null,
-                    connectedSquad = listOf(localMember(isHost = true, color = hostColor)),
-                    statusText = "You are the new host"
-                )
-            }
-            _matchState.update { it.copy(myPlayerId = HOST_ID, lastEventText = "YOU ARE THE NEW HOST") }
-            updateHostMatchUi()
-            connectionsClient.startAdvertising(
-                encodeEndpointName("~$roomTag", localWeaponId),
-                SERVICE_ID,
-                connectionLifecycleCallback,
-                AdvertisingOptions.Builder().setStrategy(Strategy.P2P_STAR).build()
-            ).addOnFailureListener { e -> Log.e(TAG, "Migration advertising failed", e) }
-
-            // Players who never come back are out.
-            mainHandler.postDelayed({
-                pendingRejoin.keys.forEach { hostHpMap[it] = 0 }
-                pendingRejoin.clear()
-                updateHostMatchUi()
-                broadcastHpSnapshot()
-                evaluateWinnerOnHost()
-            }, 20_000L)
+    private fun transmit(to: String, payload: Payload) {
+        val link = online
+        if (link == null) {
+            connectionsClient.sendPayload(to, payload)
         } else {
-            rejoinId = me
-            migratingClient = true
-            _uiState.update { it.copy(connectedHostEndpointId = null, statusText = "Host left, reconnecting…") }
-            _matchState.update { it.copy(lastEventText = "HOST LEFT, RECONNECTING…") }
-            connectionsClient.stopDiscovery()
-            connectionsClient.startDiscovery(
-                SERVICE_ID,
-                endpointDiscoveryCallback,
-                DiscoveryOptions.Builder().setStrategy(Strategy.P2P_STAR).build()
-            ).addOnFailureListener { e -> Log.e(TAG, "Migration discovery failed", e) }
-            mainHandler.postDelayed({
-                if (migratingClient) {
-                    migratingClient = false
-                    connectionsClient.stopDiscovery()
-                    _matchState.update { it.copy(lastEventText = "NEW HOST NOT FOUND") }
-                }
-            }, 20_000L)
+            val bytes = payload.asBytes() ?: return
+            link.send(to, String(bytes, StandardCharsets.UTF_8))
         }
     }
 
-    fun syncLocalProfile(username: String, weaponId: String) {
+    private fun transmit(to: List<String>, payload: Payload) {
+        val link = online
+        if (link != null && to.size > 1 && to.size == connectedEndpoints.size) {
+            // One upload for the whole room; the server copies it to everyone.
+            payload.asBytes()?.let { link.send("*", String(it, StandardCharsets.UTF_8)) }
+        } else {
+            to.forEach { transmit(it, payload) }
+        }
+    }
+
+    private var myOnlineId: String? = null
+
+    /** A message to our own id comes straight back, which measures the ping. */
+    private fun measurePing(link: OnlineLink) {
+        if (link !== online) return
+        myOnlineId?.let { link.send(it, "PING|${android.os.SystemClock.elapsedRealtime()}") }
+        mainHandler.postDelayed({ measurePing(link) }, 3000L)
+    }
+
+    /** Creates or joins an internet room. */
+    fun startOnline(host: Boolean, room: String, username: String, weaponId: String) {
+        stopAll(resetToIdle = true)
         localUsername = sanitizeName(username)
         localWeaponId = weaponId
-        val currentState = _uiState.value
-        if (currentState.role == LobbyRole.HOST) {
-            rebuildAndBroadcastHostRoster()
-        } else if (currentState.connectedHostEndpointId != null) {
-            sendProfileToHost(currentState.connectedHostEndpointId)
+        isInMatch = false
+        hasActiveSession = true
+        _uiState.value = LobbyUiState(
+            role = if (host) LobbyRole.HOST else LobbyRole.CLIENT,
+            connectedSquad = if (host) listOf(localMember(isHost = true, color = PlayerBandColor.RED)) else emptyList(),
+            isAdvertising = host,
+            statusText = "Online room $room"
+        )
+        myOnlineId = null
+        OnlineStatus.room = room
+        online = OnlineLink(
+            room,
+            onMessage = { link, from, message ->
+                mainHandler.post { if (link === online) onOnlineMessage(from, message) }
+            },
+            onFail = { link ->
+                mainHandler.post { if (link === online) onOnlineLost() }
+            }
+        )
+    }
+
+    private fun onOnlineMessage(from: String, message: String) {
+        val isHost = _uiState.value.role == LobbyRole.HOST
+        val parts = message.split("|")
+        val weapon = parts.getOrNull(2) ?: localWeaponId
+        when {
+            from == "server" && parts[0] == "YOU" -> {
+                myOnlineId = parts.getOrNull(1)
+                online?.let { measurePing(it) }
+                if (!isHost) online?.send("*", "JOIN|$localUsername|$localWeaponId")
+            }
+            parts[0] == "PING" -> {
+                if (from == myOnlineId) {
+                    val sent = parts.getOrNull(1)?.toLongOrNull() ?: return
+                    OnlineStatus.ping = (android.os.SystemClock.elapsedRealtime() - sent).toInt()
+                }
+            }
+            from == "server" && parts[0] == "LEFT" -> {
+                val id = parts.getOrNull(1) ?: return
+                if (id in connectedEndpoints) handleDisconnected(id)
+            }
+            from == "server" -> Unit
+            parts[0] == "JOIN" -> if (isHost && !isInMatch) {
+                peerProfiles[from] = PeerProfile(sanitizeName(parts.getOrElse(1) { "PILOT" }), weapon)
+                online?.send(from, "HOSTIS|$localUsername|$localWeaponId")
+                handleResult(from, ConnectionsStatusCodes.STATUS_OK)
+            }
+            parts[0] == "HOSTIS" -> if (!isHost && from !in connectedEndpoints) {
+                peerProfiles[from] = PeerProfile(parts.getOrElse(1) { "HOST" }, weapon)
+                handleResult(from, ConnectionsStatusCodes.STATUS_OK)
+            }
+            else -> handlePayloadMessage(from, message)
         }
+    }
+
+    private fun onOnlineLost() {
+        stopAll(resetToIdle = true)
+        _uiState.update { it.copy(errorText = "Internet connection toot gaya", statusText = "Online room band") }
     }
 
     fun startHosting(username: String, weaponId: String) {
@@ -666,7 +770,7 @@ class NearbyLobbyManager(context: Context) {
         rebuildAndBroadcastHostRoster()
 
         val startPayload = Payload.fromBytes(CMD_START_MATCH.toByteArray(StandardCharsets.UTF_8))
-        connectionsClient.sendPayload(connectedEndpoints.toList(), startPayload)
+        transmit(connectedEndpoints.toList(), startPayload)
         broadcastHpSnapshot()
 
         connectionsClient.stopAdvertising()
@@ -707,7 +811,7 @@ class NearbyLobbyManager(context: Context) {
         } else {
             val hostEndpointId = _uiState.value.connectedHostEndpointId ?: return
             val cmd = "$PREFIX_DMG${sanitizeToken(targetPlayerId)}|$damage|${if (isHeadshot) "1" else "0"}|${sanitizeToken(localUsername)}|${normalizedHeading.toInt()}"
-            connectionsClient.sendPayload(
+            transmit(
                 hostEndpointId,
                 Payload.fromBytes(cmd.toByteArray(StandardCharsets.UTF_8))
             )
@@ -764,7 +868,7 @@ class NearbyLobbyManager(context: Context) {
             hostShieldMap[HOST_ID] = shield
             val cmd = "$PREFIX_SHIELD$HOST_ID|${normalizedHeading.toInt()}|${MatchUiState.SHIELD_DURATION_MS}"
             if (connectedEndpoints.isNotEmpty()) {
-                connectionsClient.sendPayload(
+                transmit(
                     connectedEndpoints.toList(),
                     Payload.fromBytes(cmd.toByteArray(StandardCharsets.UTF_8))
                 )
@@ -773,7 +877,7 @@ class NearbyLobbyManager(context: Context) {
             val hostEndpointId = _uiState.value.connectedHostEndpointId
             if (hostEndpointId != null) {
                 val cmd = "$PREFIX_SHIELD${sanitizeToken(currentMatch.myPlayerId)}|${normalizedHeading.toInt()}|${MatchUiState.SHIELD_DURATION_MS}"
-                connectionsClient.sendPayload(
+                transmit(
                     hostEndpointId,
                     Payload.fromBytes(cmd.toByteArray(StandardCharsets.UTF_8))
                 )
@@ -795,7 +899,7 @@ class NearbyLobbyManager(context: Context) {
         } else {
             val hostEndpointId = _uiState.value.connectedHostEndpointId ?: return
             val cmd = "$PREFIX_HEAL${sanitizeToken(currentMatch.myPlayerId)}|$amount"
-            connectionsClient.sendPayload(
+            transmit(
                 hostEndpointId,
                 Payload.fromBytes(cmd.toByteArray(StandardCharsets.UTF_8))
             )
@@ -852,7 +956,7 @@ class NearbyLobbyManager(context: Context) {
         } else {
             val hostEndpointId = state.connectedHostEndpointId
             if (hostEndpointId != null && _matchState.value.outcome == MatchOutcome.ACTIVE) {
-                connectionsClient.sendPayload(
+                transmit(
                     hostEndpointId,
                     Payload.fromBytes(CMD_LEFT_MATCH.toByteArray(StandardCharsets.UTF_8))
                 )
@@ -881,6 +985,9 @@ class NearbyLobbyManager(context: Context) {
     }
 
     fun stopAll(resetToIdle: Boolean = true) {
+        online?.close()
+        online = null
+        OnlineStatus.reset()
         if (hasActiveSession) {
             connectionsClient.stopAdvertising()
             connectionsClient.stopDiscovery()
@@ -956,7 +1063,7 @@ class NearbyLobbyManager(context: Context) {
         ) {
             val blockedCmd = "$PREFIX_SHIELD_BLOCKED${sanitizeToken(targetId)}|${sanitizeToken(attackerId)}|${sanitizeToken(targetName)}"
             if (connectedEndpoints.isNotEmpty()) {
-                connectionsClient.sendPayload(
+                transmit(
                     connectedEndpoints.toList(),
                     Payload.fromBytes(blockedCmd.toByteArray(StandardCharsets.UTF_8))
                 )
@@ -977,6 +1084,16 @@ class NearbyLobbyManager(context: Context) {
 
         val updatedHp = (currentTargetHp - damage).coerceAtLeast(0)
         hostHpMap[targetId] = updatedHp
+        if (updatedHp == 0) {
+            KillFeed.add(targetName, attackerName, attackerId == HOST_ID)
+            if (connectedEndpoints.isNotEmpty()) {
+                val cmd = "KILL|$attackerId|${sanitizeToken(attackerName)}|${sanitizeToken(targetName)}"
+                transmit(
+                    connectedEndpoints.toList(),
+                    Payload.fromBytes(cmd.toByteArray(StandardCharsets.UTF_8))
+                )
+            }
+        }
 
         // If host fired the shot, show crisp hit marker on host
         if (attackerId == HOST_ID) {
@@ -1044,7 +1161,7 @@ class NearbyLobbyManager(context: Context) {
                 .firstOrNull { it.id == winnerId }?.username ?: "PILOT"
             val winnerCmd = "$PREFIX_WINNER${sanitizeToken(winnerId)}|${sanitizeToken(winnerName)}"
             if (connectedEndpoints.isNotEmpty()) {
-                connectionsClient.sendPayload(
+                transmit(
                     connectedEndpoints.toList(),
                     Payload.fromBytes(winnerCmd.toByteArray(StandardCharsets.UTF_8))
                 )
@@ -1075,7 +1192,7 @@ class NearbyLobbyManager(context: Context) {
         if (connectedEndpoints.isEmpty()) return
         val serialized = hostHpMap.entries.joinToString(";") { "${sanitizeToken(it.key)}:${it.value}" }
         val msg = "$PREFIX_HP$serialized|${sanitizeToken(eventText)}"
-        connectionsClient.sendPayload(
+        transmit(
             connectedEndpoints.toList(),
             Payload.fromBytes(msg.toByteArray(StandardCharsets.UTF_8))
         )
@@ -1118,6 +1235,13 @@ class NearbyLobbyManager(context: Context) {
                 )
                 _uiState.update { it.copy(statusText = "Match live!") }
                 _matchStartedEvent.tryEmit(Unit)
+            }
+
+            message.startsWith("KILL|") -> {
+                val parts = message.split("|")
+                if (parts.size == 4 && _uiState.value.role == LobbyRole.CLIENT) {
+                    KillFeed.add(parts[3], parts[2], parts[1] == assignedPlayerId)
+                }
             }
 
             message.startsWith("NEXT|") -> {
@@ -1218,7 +1342,7 @@ class NearbyLobbyManager(context: Context) {
                     // Relay to all other clients so attackers render the shield wall over this player
                     val others = connectedEndpoints.filter { it != endpointId }
                     if (others.isNotEmpty()) {
-                        connectionsClient.sendPayload(
+                        transmit(
                             others,
                             Payload.fromBytes(message.toByteArray(StandardCharsets.UTF_8))
                         )
@@ -1323,7 +1447,7 @@ class NearbyLobbyManager(context: Context) {
 
     private fun sendProfileToHost(hostEndpointId: String) {
         val msg = PREFIX_PROFILE + encodeEndpointName(localUsername, localWeaponId)
-        connectionsClient.sendPayload(
+        transmit(
             hostEndpointId,
             Payload.fromBytes(msg.toByteArray(StandardCharsets.UTF_8))
         )
@@ -1357,14 +1481,14 @@ class NearbyLobbyManager(context: Context) {
             val payload = Payload.fromBytes((PREFIX_ROSTER + serialized).toByteArray(StandardCharsets.UTF_8))
             // Tell every phone which roster entry is its own (usernames can be identical).
             connectedEndpoints.forEach { epId ->
-                connectionsClient.sendPayload(
+                transmit(
                     epId,
                     Payload.fromBytes((PREFIX_YOU + epId).toByteArray(StandardCharsets.UTF_8))
                 )
             }
-            connectionsClient.sendPayload(connectedEndpoints.toList(), payload)
+            transmit(connectedEndpoints.toList(), payload)
             broadcastLooks()
-            connectionsClient.sendPayload(
+            transmit(
                 connectedEndpoints.toList(),
                 Payload.fromBytes("NEXT|${connectedEndpoints.first()}|$roomTag".toByteArray(StandardCharsets.UTF_8))
             )
@@ -1379,7 +1503,7 @@ class NearbyLobbyManager(context: Context) {
             val me = _uiState.value.connectedSquad.firstOrNull { it.isLocal }?.id ?: return
             val host = _uiState.value.connectedHostEndpointId ?: return
             AppearanceStore.put(me, data)
-            connectionsClient.sendPayload(
+            transmit(
                 host, Payload.fromBytes("LOOK|$me|$data".toByteArray(StandardCharsets.UTF_8))
             )
         }
@@ -1388,7 +1512,7 @@ class NearbyLobbyManager(context: Context) {
     private fun broadcastLooks() {
         if (connectedEndpoints.isEmpty()) return
         AppearanceStore.export().forEach { (id, data) ->
-            connectionsClient.sendPayload(
+            transmit(
                 connectedEndpoints.toList(),
                 Payload.fromBytes("LOOK|$id|$data".toByteArray(StandardCharsets.UTF_8))
             )

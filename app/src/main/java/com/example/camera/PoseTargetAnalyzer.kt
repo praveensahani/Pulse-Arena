@@ -153,7 +153,7 @@ class PoseTargetAnalyzer(
             }
     }
 
-    /** Lenient identification: a 25% clothing match is enough. */
+    /** With 3+ players, damage only a clear winner: better a miss than the wrong player. */
     private fun identifyByLook(target: DetectedTarget, image: ImageProxy): DetectedTarget {
         val torso = target.torsoSampleBox?.let { histogram(image, it) }
         val look = torso?.let { t -> Look(t, target.legBox?.let { histogram(image, it) }) }
@@ -162,13 +162,14 @@ class PoseTargetAnalyzer(
         val players = remotePlayersRef.get()
         // With a single opponent there is nobody to confuse them with.
         if (players.size == 1) return target.withPlayer(players[0])
-        if (look == null) return target
+        val unknown = target.copy(matchedPlayerId = null, matchedUsername = null, matchedColor = null)
+        if (look == null) return unknown
 
         val scores = players.mapNotNull { p -> AppearanceStore.get(p.id)?.let { p to look.similarity(it) } }
             .sortedByDescending { it.second }
-        val best = scores.firstOrNull() ?: return target
+        val best = scores.firstOrNull() ?: return target // no scans yet: color bands
         val margin = best.second - (scores.getOrNull(1)?.second ?: 0f)
-        return if (best.second >= MIN_MATCH && margin >= 0.03f) target.withPlayer(best.first) else target
+        return if (best.second >= MIN_MATCH && margin >= MIN_MARGIN) target.withPlayer(best.first) else unknown
     }
 
     private fun DetectedTarget.withPlayer(p: SquadMember) =
@@ -191,7 +192,7 @@ class PoseTargetAnalyzer(
             return target
         }
         val held = heldPlayer ?: return target
-        return if (now - heldAt < 1200L && kotlin.math.abs(x - heldX) < 0.2f) {
+        return if (now - heldAt < 500L && kotlin.math.abs(x - heldX) < 0.2f) {
             heldX = x
             target.withPlayer(held)
         } else {
@@ -595,7 +596,8 @@ class PoseTargetAnalyzer(
 
     companion object {
         private const val MIN_ANALYSIS_INTERVAL_MS = 45L
-        private const val MIN_MATCH = 0.25f
+        private const val MIN_MATCH = 0.55f
+        private const val MIN_MARGIN = 0.10f
         private const val MIN_COVERAGE = 0.30f
     }
 }

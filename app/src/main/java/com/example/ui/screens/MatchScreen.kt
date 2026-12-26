@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.nearby.KillFeed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.graphicsLayer
 import com.example.ui.components.GameSettings
 import com.example.ui.components.hudPosition
@@ -649,6 +651,21 @@ fun MatchScreen(
                         onClick = onReload
                     )
                 }
+
+                if (detectedTarget.crosshairHitZone != null) {
+                    Text(
+                        text = detectedTarget.matchedUsername ?: "PEHCHAN SAAF NAHI",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (detectedTarget.matchedUsername != null) Color(0xFFFFD21F) else Color.White,
+                        modifier = Modifier.align(Alignment.Center).padding(top = 110.dp)
+                    )
+                }
+
+                MatchCounters(
+                    alive = matchState.hpByPlayerId.values.count { it > 0 },
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 96.dp)
+                )
+                EliminationBanner(Modifier.align(Alignment.BottomCenter).padding(bottom = 150.dp))
 
                 if (GameSettings.damageNumbers) {
                     DamagePopup(Modifier.align(Alignment.Center).padding(start = 90.dp, bottom = 90.dp))
@@ -1425,6 +1442,44 @@ private fun DamagePopup(modifier: Modifier) {
             style = MaterialTheme.typography.titleMedium,
             color = if (GameExtras.damageHead) Color(0xFFFFD21F) else Color.White,
             modifier = modifier.offset(y = (-40 * rise.value).dp).alpha(1f - rise.value)
+        )
+    }
+}
+
+/** Small Free Fire style counter at the top. */
+@Composable
+private fun MatchCounters(alive: Int, modifier: Modifier) {
+    DisposableEffect(Unit) { onDispose { KillFeed.reset() } }
+    Text(
+        text = "ALIVE $alive   |   KILL ${KillFeed.myKills}" +
+            (com.example.nearby.OnlineStatus.ping.takeIf { it >= 0 }?.let { "   |   $it ms" } ?: ""),
+        style = MaterialTheme.typography.labelMedium,
+        color = Color.White,
+        modifier = modifier
+            .background(Color(0x99000000), RoundedCornerShape(6.dp))
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+    )
+}
+
+/** Shows who eliminated whom for two seconds. */
+@Composable
+private fun EliminationBanner(modifier: Modifier) {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(KillFeed.seq) {
+        if (KillFeed.seq > 0L) {
+            visible = true
+            kotlinx.coroutines.delay(2000)
+            visible = false
+        }
+    }
+    if (visible) {
+        Text(
+            text = KillFeed.message,
+            style = MaterialTheme.typography.titleSmall,
+            color = Color(0xFFFFD21F),
+            modifier = modifier
+                .background(Color(0xB3000000), RoundedCornerShape(6.dp))
+                .padding(horizontal = 14.dp, vertical = 6.dp)
         )
     }
 }

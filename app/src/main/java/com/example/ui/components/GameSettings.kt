@@ -46,6 +46,7 @@ object GameSettings {
         val p = context.getSharedPreferences("game_settings", Context.MODE_PRIVATE)
         prefs = p
         musicVolume = p.getFloat("music", 1f)
+        ThemeMusic.restore(p.getBoolean("musicOn", true))
         gunVolume = p.getFloat("gun", 1f)
         brightness = p.getFloat("bright", -1f)
         hitBox = p.getBoolean("hitbox", false)
@@ -56,7 +57,7 @@ object GameSettings {
 
     fun save() {
         val e = prefs?.edit() ?: return
-        e.putFloat("music", musicVolume).putFloat("gun", gunVolume).putFloat("bright", brightness)
+        e.putBoolean("musicOn", ThemeMusic.enabled).putFloat("music", musicVolume).putFloat("gun", gunVolume).putFloat("bright", brightness)
             .putBoolean("hitbox", hitBox).putBoolean("damage", damageNumbers).putBoolean("torchButton", torchButton)
         hud.forEach { (k, o) -> e.putFloat("${k}_x", o.x).putFloat("${k}_y", o.y) }
         e.apply()

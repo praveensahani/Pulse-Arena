@@ -168,6 +168,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         lobbyManager.startHosting(state.username, state.selectedWeapon.id)
     }
 
+    fun startOnline(host: Boolean, room: String) {
+        val state = _appState.value
+        lobbyManager.startOnline(host, room, state.username, state.selectedWeapon.id)
+    }
+
     fun joinLobby() {
         if (!_appState.value.hasPermissions) return
         val state = _appState.value
@@ -260,7 +265,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         if (zone != null && targetId != null) {
             val isHeadshot = zone.isHeadshot
             val dmg = if (isHeadshot) weapon.damagePoints * 2 else weapon.damagePoints
-            com.example.ui.components.GameExtras.showDamage(dmg, isHeadshot)
+            com.example.ui.components.GameExtras.showDamage(dmg, isHeadshot, targetName)
             lobbyManager.reportHit(
                 targetPlayerId = targetId,
                 targetName = targetName,
