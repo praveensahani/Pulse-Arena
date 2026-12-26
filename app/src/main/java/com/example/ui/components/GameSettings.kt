@@ -120,7 +120,7 @@ fun SettingsDialog(onClose: () -> Unit) {
                 Toggle("Torch button", GameSettings.torchButton) { GameSettings.torchButton = it }
                 Button(onClick = { editingHud = true }, modifier = Modifier.fillMaxWidth()) { Text("Custom HUD") }
                 Text(
-                    "Credits: MP5 by berkanguven, AK-47 by lokeig (CC BY-NC), FPS animations by Cransh. Sketchfab, CC BY 4.0.",
+                    "Credits: MP5 by berkanguven, AK-47 by lokeig (CC BY-NC), FPS animations by Cransh, FPS pistol by DJMaesen, Handgun by Wilbruh. Sketchfab, CC BY 4.0.",
                     style = MaterialTheme.typography.labelSmall
                 )
                 OutlinedButton(onClick = close, modifier = Modifier.fillMaxWidth()) { Text("Save aur band karein") }
@@ -142,7 +142,7 @@ private fun Toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit)
 private fun HudEditor(onDone: () -> Unit) {
     var area by remember { mutableStateOf(IntSize.Zero) }
     Box(Modifier.fillMaxSize().background(Color(0xEE0B1220)).onSizeChanged { area = it }) {
-        listOf("torch", "shield", "scope", "fire", "reload").forEach { key ->
+        listOf("torch", "scope", "fire", "reload").forEach { key ->
             Box(
                 Modifier
                     .hudPosition(key)

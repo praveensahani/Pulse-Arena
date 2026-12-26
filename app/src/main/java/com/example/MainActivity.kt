@@ -108,7 +108,7 @@ class MainActivity : ComponentActivity() {
                 ) { destination ->
                     when (destination) {
                         AppDestination.Home -> {
-                            HomeScreen(
+                            com.example.ui.screens.ArenaHomeScreen(
                                 username = appState.username,
                                 selectedWeaponIndex = appState.selectedWeaponIndex,
                                 usernameError = appState.usernameError,

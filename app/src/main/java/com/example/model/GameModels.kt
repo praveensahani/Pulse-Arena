@@ -101,7 +101,7 @@ object WeaponCatalog {
         ),
         WeaponSpec(
             id = "pulse_shotgun",
-            name = "PISTOL",
+            name = "USP",
             code = "MK-VII",
             weaponClass = "SIDEARM",
             cellType = "THERMAL",

@@ -226,7 +226,7 @@ fun MatchScreen(
 
     // Animated screen-edge flash for firing / taking damage / healing / shield block
     LaunchedEffect(weaponHud.isReloading) {
-        if (weaponHud.isReloading) com.example.audio.GunSounds.playReload()
+        if (weaponHud.isReloading) com.example.audio.GunSounds.playReload(weapon.id)
     }
     val muzzleFlash = remember { Animatable(0f) }
     LaunchedEffect(weaponHud.muzzleFlashSeq) {
@@ -289,7 +289,7 @@ fun MatchScreen(
     }
 
     LaunchedEffect(weaponHud.isReloading) {
-        if (weaponHud.isReloading) feedbackEngine.playReload()
+        // reload sound is played above
     }
 
     val activeReticleColor = when {
@@ -605,20 +605,6 @@ fun MatchScreen(
                     )
                 }
                 }
-                Box(Modifier.hudPosition("shield").alpha(0.8f)) {
-                    ShieldWallButton(
-                            usesLeft = matchState.shieldUsesLeft,
-                            isActive = myShield != null,
-                            remainingSec = myShieldRemainingSec,
-                            enabled = matchState.myHp > 0 && matchState.outcome == MatchOutcome.ACTIVE,
-                            onClick = {
-                                if (onDeployShield(currentHeadingDeg)) {
-                                    feedbackEngine.playShieldDeploy()
-                                }
-                            },
-                            testTag = "match_shield_button"
-                        )
-                }
                 Box(Modifier.hudPosition("scope").alpha(0.8f)) {
                     TacticalCircleButton(
                             label = stringResource(R.string.match_scope),
@@ -663,7 +649,7 @@ fun MatchScreen(
 
                 MatchCounters(
                     alive = matchState.hpByPlayerId.values.count { it > 0 },
-                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 96.dp)
+                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 56.dp, end = 4.dp)
                 )
                 EliminationBanner(Modifier.align(Alignment.BottomCenter).padding(bottom = 150.dp))
 

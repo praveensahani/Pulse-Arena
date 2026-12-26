@@ -405,7 +405,7 @@ fun SoloScreen(
 
     fun triggerReload() {
         if (isReloading || ammo >= weapon.magazineSize || isMatchEnded) return
-        feedbackEngine.playReload()
+        com.example.audio.GunSounds.playReload(weapon.id)
         reloadJob = scope.launch {
             isReloading = true
             reloadProgress = 0f
