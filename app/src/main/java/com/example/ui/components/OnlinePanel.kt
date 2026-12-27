@@ -38,7 +38,7 @@ fun OnlinePanel(onStart: (host: Boolean, room: String) -> Unit) {
         if (room.isNotEmpty()) {
             val ping = OnlineStatus.ping
             Text(
-                if (ping < 0) "Server se jud rahe hain…" else "ONLINE  •  $ping ms",
+                if (ping < 0) "Connecting to server…" else "ONLINE  •  $ping ms",
                 color = pingColor(ping)
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -47,7 +47,7 @@ fun OnlinePanel(onStart: (host: Boolean, room: String) -> Unit) {
                 Button(onClick = {
                     val send = Intent(Intent.ACTION_SEND).setType("text/plain")
                         .putExtra(Intent.EXTRA_TEXT, "Pulse Arena room code: $room")
-                    context.startActivity(Intent.createChooser(send, "Code bhejein"))
+                    context.startActivity(Intent.createChooser(send, "Share code"))
                 }) { Text("Share") }
             }
         } else {

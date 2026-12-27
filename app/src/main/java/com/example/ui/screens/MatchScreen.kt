@@ -629,7 +629,7 @@ fun MatchScreen(
 
                 if (detectedTarget.crosshairHitZone != null) {
                     Text(
-                        text = detectedTarget.matchedUsername ?: "PEHCHAN SAAF NAHI",
+                        text = detectedTarget.matchedUsername ?: "TARGET NOT CLEAR",
                         style = MaterialTheme.typography.titleMedium,
                         color = if (detectedTarget.matchedUsername != null) Color(0xFFFFD21F) else Color.White,
                         modifier = Modifier.align(Alignment.Center).padding(top = 110.dp)
@@ -665,7 +665,7 @@ fun MatchScreen(
                                     .background(detectedTarget.detectedSwatch)
                             )
                             Text(
-                                text = "BAND: ${detectedTarget.detectedColorLabel ?: "?"}",
+                                text = "COLOR: ${detectedTarget.detectedColorLabel ?: "?"}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = IceWhite,
                                 maxLines = 1

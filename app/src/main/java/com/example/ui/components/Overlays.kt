@@ -60,5 +60,5 @@ fun ScanLobbyButton(squad: List<SquadMember>, onClick: () -> Unit, modifier: Mod
     if (squad.none { it.isLocal }) return
     AppearanceStore.version // redraw when scans arrive
     val done = squad.count { AppearanceStore.get(it.id) != null }
-    Button(onClick = onClick, modifier = modifier) { Text("Apna scan karein ($done/${squad.size})") }
+    Button(onClick = onClick, modifier = modifier) { Text("Scan yourself ($done/${squad.size})") }
 }

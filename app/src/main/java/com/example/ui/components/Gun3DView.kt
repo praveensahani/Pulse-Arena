@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * The .bin holds: vertex count, index count, then position/normal/uv floats and 16-bit indices.
  * It draws only when the angle, zoom or size changes.
  */
-class Gun3DView(context: Context, private val model: String, private val size: Float = 0.72f) :
+class Gun3DView(context: Context, private val model: String) :
     TextureView(context), TextureView.SurfaceTextureListener {
 
     @Volatile private var yaw = 0f
@@ -70,6 +70,8 @@ class Gun3DView(context: Context, private val model: String, private val size: F
         private var eglSurface = EGL14.EGL_NO_SURFACE
         private var program = 0
         private var indexCount = 0
+        private var radius = 1.25f
+        private var tall = 1f
         private var ready = false
 
         fun start() {
@@ -165,6 +167,19 @@ class Gun3DView(context: Context, private val model: String, private val size: F
             val vertexCount = data.int
             indexCount = data.int
             val vertexBytes = vertexCount * STRIDE
+            // Furthest point from the centre, and the tallest it can look at the steepest tilt.
+            var far = 0f
+            var up = 0f
+            for (i in 0 until vertexCount) {
+                val at = 8 + i * STRIDE
+                val x = data.getFloat(at)
+                val y = data.getFloat(at + 4)
+                val z = data.getFloat(at + 8)
+                far = maxOf(far, kotlin.math.sqrt(x * x + y * y + z * z))
+                up = maxOf(up, kotlin.math.abs(y) * 0.92f + kotlin.math.sqrt(x * x + z * z) * 0.39f)
+            }
+            radius = far
+            tall = up
             val buffers = IntArray(2)
             GLES20.glGenBuffers(2, buffers, 0)
 
@@ -209,7 +224,8 @@ class Gun3DView(context: Context, private val model: String, private val size: F
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
             GLES20.glEnable(GLES20.GL_DEPTH_TEST)
             // The turned model reaches about 1.25 from its centre; this keeps it inside the view.
-            val scale = minOf(aspect, 1f) * size * zoom
+            // Same size for every gun, shrunk only if it could be cut off at full zoom (1.1).
+            val scale = minOf(1f, 0.92f / (tall * 1.1f), 0.92f * aspect / (radius * 1.1f)) * zoom
             GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "yaw"), yaw)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "pitch"), pitch)
             GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "scale"), scale / aspect, scale)

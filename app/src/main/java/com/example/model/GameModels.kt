@@ -85,7 +85,7 @@ object WeaponCatalog {
             id = "rail_pistol",
             name = "MP5",
             code = "MK-II",
-            weaponClass = "SIDEARM",
+            weaponClass = "SMG",
             cellType = "COIL",
             accentColor = PlasmaMagenta,
             imageRes = R.drawable.icon_mp5,

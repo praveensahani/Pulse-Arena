@@ -101,7 +101,7 @@ fun ArenaHomeScreen(
                 else -> Box(body, contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Heading("STORE", 28)
-                        Text("Jald aa raha hai", color = Color.White, fontFamily = ChakraPetchFamily)
+                        Text("Coming soon", color = Color.White, fontFamily = ChakraPetchFamily)
                     }
                 }
             }
@@ -258,7 +258,7 @@ private fun ModeChooser(
             ModeCard(R.drawable.mode_team, "Team mode, coming soon", Modifier.weight(627f)) { teamsSoon = true }
         }
         if (teamsSoon) Text(
-            "Team mode jald aa raha hai", color = Color.White, fontFamily = ChakraPetchFamily,
+            "Team mode coming soon", color = Color.White, fontFamily = ChakraPetchFamily,
             modifier = Modifier.align(Alignment.CenterHorizontally)
         )
     }

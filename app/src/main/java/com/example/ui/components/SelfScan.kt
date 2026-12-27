@@ -32,7 +32,7 @@ fun SelfScan(onScanned: (String) -> Unit, onClose: () -> Unit) {
     val owner = LocalLifecycleOwner.current
     var front by remember { mutableStateOf(true) }
     var countdown by remember { mutableIntStateOf(0) }
-    var message by remember { mutableStateOf("Poora shareer beech me rakhein, phir Scan dabayein") }
+    var message by remember { mutableStateOf("Keep your whole body in the center, then tap Scan") }
     val analyzer = remember { PoseTargetAnalyzer {} }
     val executor = remember { Executors.newSingleThreadExecutor() }
     val preview = remember { PreviewView(context) }
@@ -52,7 +52,7 @@ fun SelfScan(onScanned: (String) -> Unit, onClose: () -> Unit) {
                 val lens = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
                 provider.unbindAll()
                 provider.bindToLifecycle(owner, lens, view, analysis)
-            }.onFailure { message = "Camera nahi khula" }
+            }.onFailure { message = "Camera did not open" }
         }, ContextCompat.getMainExecutor(context))
         onDispose {
             active = false
@@ -74,7 +74,7 @@ fun SelfScan(onScanned: (String) -> Unit, onClose: () -> Unit) {
                     onScanned(data)
                     onClose()
                 } else {
-                    message = "Scan nahi hua, beech me khade hokar dobara try karein"
+                    message = "Scan failed. Stand in the center and try again"
                 }
             }
             countdown--
@@ -89,14 +89,14 @@ fun SelfScan(onScanned: (String) -> Unit, onClose: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                if (!allowed) "Pehle camera permission dein" else if (countdown > 0) "$countdown" else message,
+                if (!allowed) "Allow camera permission first" else if (countdown > 0) "$countdown" else message,
                 color = Color.White
             )
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { countdown = 5 }, enabled = allowed && countdown == 0) { Text("Scan") }
                 Button(onClick = { front = !front }, enabled = countdown == 0) { Text("Camera badlein") }
-                Button(onClick = onClose) { Text("Band") }
+                Button(onClick = onClose) { Text("Close") }
             }
         }
     }

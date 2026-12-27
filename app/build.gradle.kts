@@ -128,6 +128,8 @@ dependencies {
   implementation(libs.play.services.nearby)
   implementation(libs.mlkit.pose.detection)
   implementation(libs.arcore)
+  implementation("com.google.zxing:core:3.5.3")
+  implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)

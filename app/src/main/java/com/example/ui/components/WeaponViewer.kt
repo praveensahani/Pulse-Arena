@@ -57,7 +57,7 @@ fun WeaponViewer(gun: WeaponSpec, modifier: Modifier = Modifier) {
                     val event = awaitPointerEvent()
                     val pan = event.calculatePan()
                     dragX += pan.x
-                    dragY = (dragY + pan.y).coerceIn(-150f, 150f)
+                    dragY = (dragY + pan.y).coerceIn(-50f, 50f)
                     zoom = (zoom * event.calculateZoom()).coerceIn(0.7f, 1.1f)
                     event.changes.forEach { it.consume() }
                 } while (event.changes.any { it.pressed })
@@ -75,12 +75,12 @@ fun WeaponViewer(gun: WeaponSpec, modifier: Modifier = Modifier) {
             )
             // The AK barrel points along x, so it starts side-on.
             "plasma_rifle" -> AndroidView(
-                factory = { Gun3DView(it, "ak47", 0.86f) },
+                factory = { Gun3DView(it, "ak47") },
                 update = { it.setPose(dragX * 0.01f, dragY * 0.008f, zoom) },
                 modifier = Modifier.fillMaxSize()
             )
             "ump45" -> AndroidView(
-                factory = { Gun3DView(it, "ump45", 0.86f) },
+                factory = { Gun3DView(it, "ump45") },
                 update = { it.setPose(dragX * 0.01f, dragY * 0.008f, zoom) },
                 modifier = Modifier.fillMaxSize()
             )
@@ -89,8 +89,8 @@ fun WeaponViewer(gun: WeaponSpec, modifier: Modifier = Modifier) {
                 Modifier.fillMaxSize().graphicsLayer {
                     rotationY = (dragX * 0.2f).coerceIn(-55f, 55f)
                     rotationX = -dragY * 0.15f
-                    scaleX = zoom * 0.85f
-                    scaleY = zoom * 0.85f
+                    scaleX = zoom * 0.65f
+                    scaleY = zoom * 0.65f
                 },
                 contentScale = ContentScale.Fit
             )

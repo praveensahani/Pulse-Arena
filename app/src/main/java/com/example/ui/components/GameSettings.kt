@@ -99,7 +99,7 @@ fun SettingsDialog(onClose: () -> Unit) {
     var editingHud by remember { mutableStateOf(false) }
     val close = { GameSettings.save(); onClose() }
 
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         if (editingHud) {
             HudEditor { GameSettings.save(); editingHud = false }
             return@Dialog
@@ -125,13 +125,13 @@ fun SettingsDialog(onClose: () -> Unit) {
                     Section("SOUND", Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             MusicDisc()
-                            Label("  Disc tap karke music on/off")
+                            Label("  Tap the disc for music on/off")
                         }
-                        Volume("Music awaaz", GameSettings.musicVolume) {
+                        Volume("Music volume", GameSettings.musicVolume) {
                             GameSettings.musicVolume = it
                             ThemeMusic.setInMatch(false)
                         }
-                        Volume("Gun awaaz", GameSettings.gunVolume) { GameSettings.gunVolume = it }
+                        Volume("Gun volume", GameSettings.gunVolume) { GameSettings.gunVolume = it }
                         Toggle("Gun sound", GameSettings.soundOn) { GameSettings.soundOn = it }
                         Toggle("Vibration", GameSettings.vibrationOn) { GameSettings.vibrationOn = it }
                     }

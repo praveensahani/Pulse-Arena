@@ -608,7 +608,7 @@ class NearbyLobbyManager(context: Context) {
         // Blame the others only when my own side is proven to work, or someone else still answers.
         val myLinkWorks = !linkDown && now - lastEcho < 5_000L
         when {
-            iAmOffline && match.outcome == MatchOutcome.ACTIVE -> endMatchNow(false, "CONNECTION LOST", "Internet connection toot gaya")
+            iAmOffline && match.outcome == MatchOutcome.ACTIVE -> endMatchNow(false, "CONNECTION LOST", "Internet connection lost")
             silent.isEmpty() || (!myLinkWorks && allSilent) -> Unit
             isHost -> silent.forEach { dropPeer(it) }
             else -> hostGone()
@@ -620,7 +620,7 @@ class NearbyLobbyManager(context: Context) {
         val name = peerProfiles[id]?.username ?: "PILOT"
         net(id, "DROPPED")
         handleDisconnected(id)
-        announceIfWon("$name KA CONNECTION TOOT GAYA")
+        announceIfWon("$name LOST CONNECTION")
     }
 
     private fun announceIfWon(text: String) {
@@ -635,7 +635,7 @@ class NearbyLobbyManager(context: Context) {
             hp > 0 && id != match.myPlayerId && id != HOST_ID && id != host
         }
         val won = match.myHp > 0 && others == 0
-        endMatchNow(won, if (won) "HOST KA CONNECTION TOOT GAYA" else "HOST CHALA GAYA, MATCH KHATAM", "Host chala gaya")
+        endMatchNow(won, if (won) "HOST LOST CONNECTION" else "HOST LEFT, MATCH OVER", "The host left")
     }
 
     /** Shows the result, then closes the room but leaves the result on screen. */
@@ -648,7 +648,7 @@ class NearbyLobbyManager(context: Context) {
             )
         }
         stopAll(resetToIdle = false)
-        _uiState.value = LobbyUiState(errorText = lobbyText, statusText = "Online room band")
+        _uiState.value = LobbyUiState(errorText = lobbyText, statusText = "Online room closed")
     }
 
     private fun onPeerLeftServer(id: String) {
@@ -659,7 +659,7 @@ class NearbyLobbyManager(context: Context) {
         val isHost = _uiState.value.role == LobbyRole.HOST
         val isHostId = !isHost && id == _uiState.value.connectedHostEndpointId
         when {
-            isHostId && !isInMatch -> leaveWithError("Host ne room band kar diya")
+            isHostId && !isInMatch -> leaveWithError("The host closed the room")
             isHostId && _matchState.value.outcome == MatchOutcome.ACTIVE -> hostGone()
             isHost && isInMatch && id in connectedEndpoints -> dropPeer(id)
             id in connectedEndpoints -> handleDisconnected(id)
@@ -706,7 +706,7 @@ class NearbyLobbyManager(context: Context) {
         if (message == "DROPPED") {
             if (isInMatch && from == _uiState.value.connectedHostEndpointId &&
                 _matchState.value.outcome == MatchOutcome.ACTIVE
-            ) endMatchNow(false, "CONNECTION LOST", "Connection toot gaya tha")
+            ) endMatchNow(false, "CONNECTION LOST", "Connection was lost")
             return
         }
         val isHost = _uiState.value.role == LobbyRole.HOST
@@ -722,7 +722,7 @@ class NearbyLobbyManager(context: Context) {
                     val link = online
                     mainHandler.postDelayed({
                         if (link === online && connectedEndpoints.isEmpty()) {
-                            leaveWithError("Room nahi mila, ya match chalu hai. Code check karein.")
+                            leaveWithError("Room not found or match already started. Check the code.")
                         }
                     }, 8000L)
                 }
@@ -760,12 +760,12 @@ class NearbyLobbyManager(context: Context) {
             return
         }
         // The server answers 403 when the room already has the maximum players.
-        leaveWithError(if (code == 403) "Room full hai" else "Internet connection toot gaya")
+        leaveWithError(if (code == 403) "Room is full" else "Internet connection lost")
     }
 
     private fun leaveWithError(message: String) {
         stopAll(resetToIdle = true)
-        _uiState.update { it.copy(errorText = message, statusText = "Online room band") }
+        _uiState.update { it.copy(errorText = message, statusText = "Online room closed") }
     }
 
     fun startHosting(username: String, weaponId: String) {
@@ -1524,7 +1524,7 @@ class NearbyLobbyManager(context: Context) {
                 if (_uiState.value.role == LobbyRole.HOST) {
                     val name = peerProfiles[endpointId]?.username ?: "PILOT"
                     eliminateOnHost(endpointId)
-                    announceIfWon("$name NE MATCH CHHOD DIYA")
+                    announceIfWon("$name LEFT THE MATCH")
                 }
             }
 

@@ -40,7 +40,7 @@ fun MusicDisc() {
     }
     Image(
         painterResource(R.drawable.disc_art),
-        contentDescription = if (ThemeMusic.enabled) "Music off karein" else "Music on karein",
+        contentDescription = if (ThemeMusic.enabled) "Turn music off" else "Turn music on",
         contentScale = ContentScale.Crop,
         modifier = Modifier
             .size(52.dp)
@@ -67,14 +67,14 @@ fun LocationDialog() {
     val context = LocalContext.current
     AlertDialog(
         onDismissRequest = { LocationGate.askUser = false },
-        title = { Text("Location on karein") },
-        text = { Text("Aas-paas ke players dhoondhne ke liye phone ki Location on honi chahiye. On karke dobara Host ya Join dabayein.") },
+        title = { Text("Turn on Location") },
+        text = { Text("Turn on your phone's Location to find nearby players, then tap Host or Join again.") },
         confirmButton = {
             TextButton(onClick = {
                 LocationGate.askUser = false
                 context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-            }) { Text("On karein") }
+            }) { Text("Turn on") }
         },
-        dismissButton = { TextButton(onClick = { LocationGate.askUser = false }) { Text("Abhi nahi") } }
+        dismissButton = { TextButton(onClick = { LocationGate.askUser = false }) { Text("Not now") } }
     )
 }

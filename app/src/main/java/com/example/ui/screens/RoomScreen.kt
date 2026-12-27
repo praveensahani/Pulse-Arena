@@ -2,6 +2,13 @@ package com.example.ui.screens
 
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
@@ -64,6 +71,10 @@ fun RoomScreen(
     val inRoom = lobby.role != LobbyRole.IDLE
     val back = if (inRoom) onLeave else onBack
     BackHandler(onBack = back)
+    // A guest has no squad until the host of that code replies.
+    val verified = inRoom && (lobby.role == LobbyRole.HOST || lobby.connectedSquad.isNotEmpty())
+    var invite by remember { mutableStateOf(false) }
+    if (invite && verified) InviteDialog(lobby.connectedSquad.size) { invite = false }
 
     Surface(Modifier.fillMaxSize(), color = Navy, contentColor = Color.White) {
         Column(
@@ -75,14 +86,24 @@ fun RoomScreen(
                 IconButton(onClick = back) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White)
                 }
-                Title("FREE FOR ALL", 18)
+                if (verified) {
+                    Row(
+                        Modifier.clip(Shape).background(Color(0x33000000))
+                            .clickable { invite = true }.padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Title(OnlineStatus.room, 22, NeonCyan)
+                        Spacer(Modifier.width(8.dp))
+                        Icon(Icons.Filled.Share, "Invite", tint = Color.White)
+                    }
+                }
                 Spacer(Modifier.weight(1f))
-                if (inRoom) {
-                    val ping = OnlineStatus.ping
-                    Text(
-                        if (ping < 0) "Jud rahe hain…" else "$ping ms",
-                        color = pingColor(ping), fontSize = 12.sp
-                    )
+                Column(horizontalAlignment = Alignment.End) {
+                    Title(if (verified) "FREE FOR ALL · ${lobby.connectedSquad.size}/$MAX_ROOM_PLAYERS" else "FREE FOR ALL", 14)
+                    if (inRoom) {
+                        val ping = OnlineStatus.ping
+                        Text(if (ping < 0) "Connecting…" else "$ping ms", color = pingColor(ping), fontSize = 12.sp)
+                    }
                 }
             }
             lobby.errorText?.let {
@@ -93,7 +114,19 @@ fun RoomScreen(
                 )
             }
             if (inRoom && lobby.connectedSquad.size >= 2) BluetoothBanner(boostPeers, onBoost)
-            if (inRoom) Room(lobby, onStart, onScan) else CreateOrJoin(onCreate, onJoin)
+            when {
+                verified -> Room(lobby, onStart, onScan) { invite = true }
+                // Joining: nothing of the room is shown until its host has answered.
+                inRoom -> Column(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    CircularProgressIndicator(color = NeonCyan)
+                    Text("Checking code…", fontFamily = ChakraPetchFamily)
+                }
+                else -> CreateOrJoin(onCreate, onJoin)
+            }
         }
     }
 }
@@ -123,8 +156,8 @@ private fun ColumnScope.BluetoothBanner(peers: Int, onBoost: () -> Unit) {
     Text(
         when {
             peers < 0 -> "On Bluetooth for better Experience  ›"
-            peers == 0 -> "Bluetooth ON · paas ke players dhoondh rahe hain…"
-            else -> "Bluetooth ON · $peers paas me jude"
+            peers == 0 -> "Bluetooth ON · searching for nearby players…"
+            else -> "Bluetooth ON · $peers connected nearby"
         },
         Modifier.align(Alignment.CenterHorizontally).clip(Shape)
             .background(Color(0x33000000))
@@ -148,6 +181,19 @@ private fun ColumnScope.CreateOrJoin(onCreate: (String) -> Unit, onJoin: (String
     var joining by rememberSaveable { mutableStateOf(false) }
     var code by rememberSaveable { mutableStateOf("") }
 
+    val context = LocalContext.current
+    var scanError by remember { mutableStateOf<String?>(null) }
+    fun scanQr() {
+        scanError = null
+        GmsBarcodeScanning.getClient(context).startScan()
+            .addOnSuccessListener { result ->
+                // Only our own QR codes are accepted.
+                val found = QR_TEXT.matchEntire(result.rawValue.orEmpty())?.groupValues?.get(1)
+                if (found != null) onJoin(found) else scanError = "This is not a Pulse Arena QR"
+            }
+            .addOnFailureListener { scanError = "Scanner did not open. Check your internet and try again" }
+    }
+
     Column(
         Modifier.weight(1f).align(Alignment.CenterHorizontally).width(320.dp)
             .verticalScroll(rememberScrollState()),
@@ -159,6 +205,8 @@ private fun ColumnScope.CreateOrJoin(onCreate: (String) -> Unit, onJoin: (String
             onCreate((1..6).map { letters.random() }.joinToString(""))
         }
         BigButton("JOIN ROOM", Color(0xFF1B2F66), Color.White) { joining = true }
+        BigButton("SCAN QR", Color(0xFF1B2F66), NeonCyan) { scanQr() }
+        scanError?.let { Text(it, color = Color(0xFFFFB4B4), fontFamily = ChakraPetchFamily) }
         if (joining) {
             OutlinedTextField(
                 value = code,
@@ -195,49 +243,30 @@ private fun BigButton(
 }
 
 @Composable
-private fun ColumnScope.Room(lobby: LobbyUiState, onStart: () -> Unit, onScan: () -> Unit) {
-    val context = LocalContext.current
+private fun ColumnScope.Room(lobby: LobbyUiState, onStart: () -> Unit, onScan: () -> Unit, onInvite: () -> Unit) {
     val isHost = lobby.role == LobbyRole.HOST
     val players = lobby.connectedSquad
 
-    Row(Modifier.align(Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-        Text("CODE  ", fontFamily = ChakraPetchFamily)
-        Title(OnlineStatus.room, 28, NeonCyan)
-        IconButton(onClick = {
-            val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                .putExtra(Intent.EXTRA_TEXT, "Pulse Arena room code: ${OnlineStatus.room}")
-            context.startActivity(Intent.createChooser(send, "Code bhejein"))
-        }) { Icon(Icons.Filled.Share, "Share code", tint = Color.White) }
-    }
-
     Row(
         Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         repeat(MAX_ROOM_PLAYERS) { i ->
-            Slot(i + 1, players.getOrNull(i), Modifier.weight(1f).fillMaxHeight())
+            Slot(i + 1, players.getOrNull(i), Modifier.weight(1f).fillMaxHeight(), onInvite)
         }
     }
 
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (players.isNotEmpty()) {
-            OutlinedButton(onClick = onScan) { Text("Apna scan", color = Color.White) }
-        }
-        Text(
-            "${players.size}/$MAX_ROOM_PLAYERS players",
-            Modifier.weight(1f), fontFamily = ChakraPetchFamily
-        )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedButton(onClick = onScan) { Text("Scan yourself", color = Color.White) }
+        Spacer(Modifier.weight(1f))
         if (isHost) {
             BigButton(
-                if (players.size < 2) "2 PLAYERS CHAHIYE" else "START",
+                if (players.size < 2) "PLAY · NEEDS 2 PLAYERS" else "PLAY",
                 SignalEmerald, Navy, enabled = players.size >= 2,
-                modifier = Modifier.width(240.dp), onClick = onStart
+                modifier = Modifier.width(280.dp), onClick = onStart
             )
         } else {
-            Text(
-                if (players.isEmpty()) "Room dhoondh rahe hain…" else "Host ke START ka wait karein",
-                fontFamily = ChakraPetchFamily
-            )
+            Text("Waiting for the host to press PLAY", fontFamily = ChakraPetchFamily)
         }
     }
 }
@@ -247,45 +276,40 @@ private val SlotArt = listOf(
     R.drawable.slot_4, R.drawable.slot_5, R.drawable.slot_6
 )
 
-/** One of the six places. On its card: Host/Player, then the gun, then the name. */
+/** One of the six cards: name under the number, gun in the middle, HOST or READY at the bottom. */
 @Composable
-private fun Slot(number: Int, player: SquadMember?, modifier: Modifier) {
+private fun Slot(number: Int, player: SquadMember?, modifier: Modifier, onInvite: () -> Unit) {
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
-        // Keep the picture's shape so the text always lands inside its bars.
         val w = minOf(maxWidth, maxHeight * CARD_RATIO)
         val h = w / CARD_RATIO
-        val small = (w.value * 0.085f).sp
-        Box(Modifier.size(w, h)) {
+        val small = (w.value * 0.1f).sp
+        Box(Modifier.size(w, h).clickable(enabled = player == null, onClick = onInvite)) {
             Image(
                 painterResource(SlotArt[number - 1]), "Player $number",
                 Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds
             )
             if (player == null) {
-                Box(Modifier.cardArea(w, h, 0.15f, 0.51f, 0.85f, 0.72f), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.Add, "Empty", Modifier.fillMaxHeight().aspectRatio(1f), tint = NeonCyan)
+                Box(Modifier.cardArea(w, h, 0.25f, 0.5f, 0.75f, 0.72f), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Add, "Invite", Modifier.fillMaxSize(), tint = Color.White)
                 }
             } else {
                 val gun = WeaponCatalog.findById(player.weaponId)
-                Box(Modifier.cardArea(w, h, 0.12f, 0.31f, 0.88f, 0.46f), contentAlignment = Alignment.Center) {
+                Box(Modifier.cardArea(w, h, 0.08f, 0.3f, 0.92f, 0.4f), contentAlignment = Alignment.Center) {
                     Text(
-                        if (player.isHost) "HOST" else "PLAYER",
-                        color = if (player.isHost) Color(0xFFFFD24A) else Color.White,
-                        fontSize = small, fontFamily = OrbitronFamily, maxLines = 1
+                        player.username, color = if (player.isLocal) NeonCyan else Color.White,
+                        fontSize = small, fontFamily = OrbitronFamily, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
                 Image(
                     painterResource(gun.imageRes), gun.name,
-                    Modifier.cardArea(w, h, 0.14f, 0.52f, 0.86f, 0.71f)
-                        // Soft light so dark guns stand out on the blue card.
-                        .background(Brush.radialGradient(listOf(Color(0x66FFFFFF), Color.Transparent))),
+                    Modifier.cardArea(w, h, 0.08f, 0.45f, 0.92f, 0.77f)
+                        .background(Brush.radialGradient(listOf(Color(0x55FFFFFF), Color.Transparent))),
                     contentScale = ContentScale.Fit
                 )
-                Box(Modifier.cardArea(w, h, 0.33f, 0.77f, 0.91f, 0.91f), contentAlignment = Alignment.Center) {
+                Box(Modifier.cardArea(w, h, 0.08f, 0.845f, 0.92f, 0.94f), contentAlignment = Alignment.Center) {
                     Text(
-                        player.username,
-                        color = if (player.isLocal) NeonCyan else Color.White,
-                        fontSize = small, fontFamily = ChakraPetchFamily,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                        if (player.isHost) "HOST" else "READY",
+                        color = Color.White, fontSize = small, fontFamily = OrbitronFamily, maxLines = 1
                     )
                 }
             }
@@ -293,7 +317,50 @@ private fun Slot(number: Int, player: SquadMember?, modifier: Modifier) {
     }
 }
 
-private const val CARD_RATIO = 456f / 510f
+/** Code, QR and WhatsApp share for the room. */
+@Composable
+private fun InviteDialog(count: Int, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val room = OnlineStatus.room
+    val qr = remember(room) { qrBitmap("PULSEARENA:$room").asImageBitmap() }
+    fun share(app: String?) {
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT, "Join me in Pulse Arena! Room code: $room")
+        // Without WhatsApp, fall back to the normal share list.
+        val direct = app != null && runCatching { context.startActivity(Intent(send).setPackage(app)) }.isSuccess
+        if (!direct) context.startActivity(Intent.createChooser(send, "Share code"))
+    }
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Row(
+            Modifier.clip(Shape).background(Navy).padding(20.dp),
+            horizontalArrangement = Arrangement.spacedBy(24.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Image(qr, "Room QR", Modifier.size(180.dp))
+            Column(Modifier.width(260.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Title("INVITE PLAYERS", 16)
+                Title(room, 34, NeonCyan)
+                Text("$count/$MAX_ROOM_PLAYERS joined", color = Color.White, fontFamily = ChakraPetchFamily)
+                BigButton("WHATSAPP", SignalEmerald, Navy) { share("com.whatsapp") }
+                BigButton("SHARE", Color(0xFF1B2F66), Color.White) { share(null) }
+                BigButton("DONE", Color(0xFF1B2F66), NeonCyan, onClick = onClose)
+            }
+        }
+    }
+}
+
+private fun qrBitmap(text: String): Bitmap {
+    val size = 480
+    val bits = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, size, size)
+    val pixels = IntArray(size * size) {
+        if (bits.get(it % size, it / size)) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+    }
+    return Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
+}
+
+private val QR_TEXT = Regex("PULSEARENA:([A-Z0-9]{4,8})")
+
+private const val CARD_RATIO = 360f / 640f
 
 /** Places something on a card by fractions of its width and height. */
 private fun Modifier.cardArea(w: Dp, h: Dp, left: Float, top: Float, right: Float, bottom: Float) =

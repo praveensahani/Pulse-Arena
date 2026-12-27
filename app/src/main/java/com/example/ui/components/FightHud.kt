@@ -151,7 +151,7 @@ fun FightMenu(onResume: () -> Unit, onHome: () -> Unit, onLobby: (() -> Unit)? =
                     if (online) "MENU" else "PAUSED", color = Color.White,
                     fontFamily = OrbitronFamily, fontStyle = FontStyle.Italic, fontSize = 24.sp
                 )
-                if (online) Text("Match chalu hai", color = Color(0xFFAFC0F0), fontSize = 12.sp)
+                if (online) Text("Match in progress", color = Color(0xFFAFC0F0), fontSize = 12.sp)
                 MenuButton("RESUME", Color(0xFF17934F), onResume, "menu_resume") {
                     Icon(Icons.Filled.PlayArrow, null)
                 }
