@@ -1,5 +1,11 @@
 package com.example.ui.viewmodel
 
+import android.hardware.GeomagneticField
+import com.example.camera.AppearanceStore
+import com.example.camera.Look
+import com.example.model.SquadMember
+import com.example.model.Targeting
+import com.example.sensors.LocationShare
 import android.app.Application
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
@@ -259,8 +265,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         // Check if crosshair is inside an enemy hit box with a matched chest-band color
         val target = _detectedTarget.value
         val zone: HitZone? = target.crosshairHitZone
-        val targetId = target.matchedPlayerId
-        val targetName = target.matchedUsername ?: "TARGET"
+        // Location and clothes decide who is really in that direction.
+        val picked = if (zone != null) pickTarget(target.matchedPlayerId, attackerHeadingDeg) else null
+        val targetId = picked?.id
+        val targetName = picked?.username ?: "TARGET"
 
         if (zone != null && targetId != null) {
             val isHeadshot = zone.isHeadshot
@@ -283,6 +291,61 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun shareLook(data: String) = lobbyManager.shareLook(data)
+
+    private val locationShare = LocationShare(application)
+    // Clothes waiting for a second matching sighting before they are shared.
+    private val unconfirmedLooks = mutableMapOf<String, Pair<Long, Look>>()
+
+    /**
+     * The player a shot lands on, or null. The camera has already seen a person;
+     * GPS narrows down who is that way and clothing colours choose between them.
+     */
+    private fun pickTarget(cameraMatch: String?, headingDeg: Float): SquadMember? {
+        val hp = matchState.value.hpByPlayerId
+        val opponents = lobbyState.value.connectedSquad.filter { !it.isLocal && (hp[it.id] ?: 1) > 0 }
+        val now = SystemClock.elapsedRealtime()
+        val mine = lobbyManager.myFix
+        // The compass points at magnetic north, GPS bearings at true north.
+        val declination = mine?.let {
+            GeomagneticField(it.lat.toFloat(), it.lon.toFloat(), 0f, System.currentTimeMillis()).declination
+        } ?: 0f
+        val area = Targeting.inFront(
+            mine, headingDeg + declination,
+            opponents.associate { it.id to lobbyManager.positionOf(it.id) }, now
+        )
+
+        val seenText = AppearanceStore.capture()
+        val seen = seenText?.let(AppearanceStore::parse)
+        val scores = area.candidates.mapNotNull { id ->
+            val saved = AppearanceStore.get(id)
+            if (seen != null && saved != null) id to seen.similarity(saved) else null
+        }.sortedByDescending { it.second }
+
+        val id = when {
+            area.candidates.size == 1 -> {
+                // One person that way, unless the clothes clearly belong to somebody else.
+                val only = area.candidates[0]
+                only.takeIf { scores.isEmpty() || scores[0].second >= 0.4f }
+            }
+            scores.isNotEmpty() -> {
+                val margin = scores[0].second - (scores.getOrNull(1)?.second ?: 0f)
+                scores[0].first.takeIf { scores[0].second >= 0.55f && margin >= 0.10f }
+            }
+            else -> cameraMatch?.takeIf { it in area.candidates } // chest colour band
+        } ?: return null
+
+        val trusted = area.located == id || opponents.size == 1
+        if (trusted && seen != null && seenText != null && AppearanceStore.get(id) == null) {
+            val earlier = unconfirmedLooks[id]
+            if (earlier == null || seen.similarity(earlier.second) < 0.55f) {
+                unconfirmedLooks[id] = now to seen
+            } else if (now - earlier.first >= 1000L) {
+                unconfirmedLooks.remove(id)
+                lobbyManager.shareSeenLook(id, seenText)
+            }
+        }
+        return opponents.firstOrNull { it.id == id }
+    }
 
     fun deployShield(headingDeg: Float): Boolean {
         return lobbyManager.activateShield(headingDeg)
@@ -359,6 +422,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun startMatchTimers() {
+        unconfirmedLooks.clear()
+        locationShare.start(lobbyManager::sharePosition)
         healthBoxJob?.cancel()
         shieldExpiryJob?.cancel()
 
@@ -400,6 +465,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun cancelWeaponJobs() {
+        locationShare.stop()
         reloadJob?.cancel()
         reloadJob = null
         cooldownJob?.cancel()

@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * The .bin holds: vertex count, index count, then position/normal/uv floats and 16-bit indices.
  * It draws only when the angle, zoom or size changes.
  */
-class Gun3DView(context: Context, private val model: String) :
+class Gun3DView(context: Context, private val model: String, private val size: Float = 0.72f) :
     TextureView(context), TextureView.SurfaceTextureListener {
 
     @Volatile private var yaw = 0f
@@ -208,7 +208,8 @@ class Gun3DView(context: Context, private val model: String) :
             GLES20.glClearColor(0f, 0f, 0f, 0f)
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
             GLES20.glEnable(GLES20.GL_DEPTH_TEST)
-            val scale = minOf(aspect * 0.9f, 1.2f) * zoom
+            // The turned model reaches about 1.25 from its centre; this keeps it inside the view.
+            val scale = minOf(aspect, 1f) * size * zoom
             GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "yaw"), yaw)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "pitch"), pitch)
             GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "scale"), scale / aspect, scale)

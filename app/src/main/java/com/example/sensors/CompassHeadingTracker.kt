@@ -90,6 +90,15 @@ class CompassHeadingTracker(
 
         if (!validMatrix) return
 
+        // Where the back camera points. Stays correct when the phone is held upright to aim.
+        val east = -rotMatrix[2]
+        val north = -rotMatrix[5]
+        if (east * east + north * north > 0.1f) {
+            publish(((Math.toDegrees(atan2(east.toDouble(), north.toDouble())).toFloat()) + 360f) % 360f)
+            return
+        }
+
+        // Phone lying nearly flat: use the top edge instead.
         val rotation = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
         val (axisX, axisY) = when (rotation) {
             Surface.ROTATION_90 -> SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X
@@ -101,7 +110,10 @@ class CompassHeadingTracker(
         SensorManager.remapCoordinateSystem(rotMatrix, axisX, axisY, remappedMatrix)
         SensorManager.getOrientation(remappedMatrix, orientation)
 
-        val rawDeg = ((Math.toDegrees(orientation[0].toDouble()).toFloat()) + 360f) % 360f
+        publish(((Math.toDegrees(orientation[0].toDouble()).toFloat()) + 360f) % 360f)
+    }
+
+    private fun publish(rawDeg: Float) {
         val rad = Math.toRadians(rawDeg.toDouble())
         val s = sin(rad).toFloat()
         val c = cos(rad).toFloat()

@@ -6,19 +6,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.example.ui.components.SelfScan
-import com.example.ui.components.ScanLobbyButton
 import com.example.ui.components.LoadingScreen
-import androidx.compose.foundation.layout.padding
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.Modifier
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -35,9 +29,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.AppDestination
-import com.example.nearby.NearbyPermissions
 import com.example.ui.screens.HomeScreen
-import com.example.ui.screens.LobbyScreen
 import com.example.ui.screens.MatchScreen
 import com.example.ui.screens.SoloScreen
 import com.example.ui.theme.PulseArenaTheme
@@ -76,12 +68,6 @@ class MainActivity : ComponentActivity() {
                 val context = LocalContext.current
                 val lifecycleOwner = LocalLifecycleOwner.current
 
-                val permissionLauncher = rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.RequestMultiplePermissions()
-                ) { results ->
-                    viewModel.onPermissionsResult(results)
-                }
-
                 // Refresh permission status whenever user returns from system settings
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
@@ -115,12 +101,7 @@ class MainActivity : ComponentActivity() {
                                 onUsernameChange = viewModel::onUsernameChanged,
                                 onRandomizeUsername = viewModel::randomizeUsername,
                                 onWeaponSelected = viewModel::onWeaponSelected,
-                                onPlayClick = {
-                                    viewModel.onPlayClicked()
-                                    if (!NearbyPermissions.hasAllPermissions(context)) {
-                                        permissionLauncher.launch(NearbyPermissions.requiredPermissions())
-                                    }
-                                },
+                                onPlayClick = viewModel::onPlayClicked,
                                 onSoloClick = viewModel::onSoloClicked
                             )
                         }
@@ -128,55 +109,22 @@ class MainActivity : ComponentActivity() {
                         AppDestination.Lobby -> {
                             var scanning by remember { mutableStateOf(false) }
                             com.example.ui.components.ResendScan(lobbyState, viewModel::shareLook)
-                            androidx.compose.foundation.layout.Column {
-                            androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
-                            LobbyScreen(
-                                username = appState.username,
-                                selectedWeapon = appState.selectedWeapon,
-                                hasPermissions = appState.hasPermissions,
-                                permissionsDeniedOnce = appState.permissionsDeniedOnce,
-                                lobbyState = lobbyState,
+                            com.example.ui.screens.RoomScreen(
+                                lobby = lobbyState,
+                                onCreate = { viewModel.startOnline(true, it) },
+                                onJoin = { viewModel.startOnline(false, it) },
+                                onLeave = viewModel::stopLobbySession,
+                                onStart = viewModel::startMatch,
+                                onScan = { scanning = true },
                                 onBack = viewModel::navigateBackToHome,
-                                onRequestPermissions = {
-                                    permissionLauncher.launch(NearbyPermissions.requiredPermissions())
-                                },
-                                onOpenSettings = {
-                                    NearbyPermissions.openAppSettings(context)
-                                },
-                                onOpenBluetoothSettings = {
-                                    NearbyPermissions.openBluetoothSettings(context)
-                                },
-                                onOpenWifiSettings = {
-                                    NearbyPermissions.openWifiSettings(context)
-                                },
-                                onHostClick = { com.example.ui.components.LocationGate.run(this@MainActivity) { viewModel.hostLobby() } },
-                                onJoinClick = { com.example.ui.components.LocationGate.run(this@MainActivity) { viewModel.joinLobby() } },
-                                onStopClick = viewModel::stopLobbySession,
-                                onSendRequest = viewModel::sendJoinRequest,
-                                onAcceptRequest = viewModel::acceptRequest,
-                                onRejectRequest = viewModel::rejectRequest,
-                                onStartMatch = viewModel::startMatch,
                                 onDismissError = viewModel::clearLobbyError
                             )
+                            androidx.activity.compose.BackHandler(enabled = scanning) { scanning = false }
                             if (scanning) {
                                 SelfScan(
                                     onScanned = { com.example.ui.components.GameExtras.myScan = it; viewModel.shareLook(it) },
                                     onClose = { scanning = false }
                                 )
-                            }
-                            }
-                            if (!scanning) {
-                                com.example.ui.components.OnlinePanel(viewModel::startOnline)
-                            }
-                            if (!scanning) {
-                                ScanLobbyButton(
-                                    squad = lobbyState.connectedSquad,
-                                    onClick = { scanning = true },
-                                    modifier = Modifier
-                                        .align(androidx.compose.ui.Alignment.CenterHorizontally)
-                                        .padding(horizontal = 24.dp, vertical = 10.dp)
-                                )
-                            }
                             }
                         }
 
@@ -221,7 +169,6 @@ class MainActivity : ComponentActivity() {
                     com.example.audio.ThemeMusic.ready = true
                     com.example.audio.ThemeMusic.start(this@MainActivity)
                 }
-                com.example.ui.components.LocationDialog()
                 LaunchedEffect(appState.destination) {
                     com.example.audio.ThemeMusic.setInMatch(appState.destination == AppDestination.Match)
                 }

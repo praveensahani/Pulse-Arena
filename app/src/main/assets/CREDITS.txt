@@ -9,3 +9,8 @@ Source model credits: FP Arms by bumstrum, pistol by raimeiyonke.
 https://sketchfab.com/3d-models/handgun-eca27ed7524c44959cedf68186b10ad8
 http://creativecommons.org/licenses/by/4.0/
 Changes: baked to a single static mesh, base colour texture resized, new lighting (assets/models).
+
+"AK-47" by lokeig (https://sketchfab.com/lokeig), licensed CC BY-NC 4.0 (non-commercial use only).
+https://sketchfab.com/3d-models/ak-47-384565b1779c450b90397232163e4e6d
+http://creativecommons.org/licenses/by-nc/4.0/
+Changes: mesh baked and texture resized (assets/models); rendered with an added scope and hands (assets/guns/ak).

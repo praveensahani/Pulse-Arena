@@ -1,5 +1,6 @@
 package com.example.nearby
 
+import com.example.model.Fix
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
@@ -47,6 +48,9 @@ import java.util.concurrent.atomic.AtomicLong
  * Preserves full lobby functionality (host/join, requests, roster with unique chest colors)
  * and runs host-authoritative match HP, damage, elimination, and win/loss sync.
  */
+/** Most players in one room. The relay server (server/worker.js) enforces the same limit. */
+const val MAX_ROOM_PLAYERS = 6
+
 class NearbyLobbyManager(context: Context) {
 
     private val appContext: Context = context.applicationContext
@@ -465,6 +469,37 @@ class NearbyLobbyManager(context: Context) {
 
     private var online: OnlineLink? = null
 
+    // Latest positions of the players in this room, kept only in memory.
+    private val positions = java.util.concurrent.ConcurrentHashMap<String, Fix>()
+    var myFix: Fix? = null
+        private set
+
+    fun positionOf(playerId: String): Fix? = positions[playerId]
+
+    fun sharePosition(fix: Fix) {
+        myFix = fix
+        online?.send("*", "POS|${fix.lat}|${fix.lon}|${fix.accuracyM}")
+    }
+
+    /** Clothes seen on a player that GPS singled out. Never replaces their own scan. */
+    fun shareSeenLook(playerId: String, data: String) {
+        if (_uiState.value.role == LobbyRole.HOST) {
+            if (AppearanceStore.get(playerId) == null && AppearanceStore.put(playerId, data)) broadcastLooks()
+        } else {
+            val host = _uiState.value.connectedHostEndpointId ?: return
+            transmit(host, Payload.fromBytes("SEEN|$playerId|$data".toByteArray(StandardCharsets.UTF_8)))
+        }
+    }
+
+    private fun onPosition(from: String, parts: List<String>) {
+        val id = if (from == _uiState.value.connectedHostEndpointId) HOST_ID else from
+        if (_uiState.value.connectedSquad.none { it.id == id && !it.isLocal }) return
+        val lat = parts.getOrNull(1)?.toDoubleOrNull() ?: return
+        val lon = parts.getOrNull(2)?.toDoubleOrNull() ?: return
+        val accuracy = parts.getOrNull(3)?.toFloatOrNull() ?: return
+        positions[id] = Fix(lat, lon, accuracy, SystemClock.elapsedRealtime())
+    }
+
     private fun transmit(to: String, payload: Payload) {
         val link = online
         if (link == null) {
@@ -514,8 +549,8 @@ class NearbyLobbyManager(context: Context) {
             onMessage = { link, from, message ->
                 mainHandler.post { if (link === online) onOnlineMessage(from, message) }
             },
-            onFail = { link ->
-                mainHandler.post { if (link === online) onOnlineLost() }
+            onFail = { link, code ->
+                mainHandler.post { if (link === online) onOnlineLost(code) }
             }
         )
     }
@@ -528,7 +563,16 @@ class NearbyLobbyManager(context: Context) {
             from == "server" && parts[0] == "YOU" -> {
                 myOnlineId = parts.getOrNull(1)
                 online?.let { measurePing(it) }
-                if (!isHost) online?.send("*", "JOIN|$localUsername|$localWeaponId")
+                if (!isHost) {
+                    online?.send("*", "JOIN|$localUsername|$localWeaponId")
+                    // A wrong code opens an empty room, so give up if no host answers.
+                    val link = online
+                    mainHandler.postDelayed({
+                        if (link === online && connectedEndpoints.isEmpty()) {
+                            leaveWithError("Room nahi mila, ya match chalu hai. Code check karein.")
+                        }
+                    }, 8000L)
+                }
             }
             parts[0] == "PING" -> {
                 if (from == myOnlineId) {
@@ -538,10 +582,15 @@ class NearbyLobbyManager(context: Context) {
             }
             from == "server" && parts[0] == "LEFT" -> {
                 val id = parts.getOrNull(1) ?: return
-                if (id in connectedEndpoints) handleDisconnected(id)
+                if (!isHost && !isInMatch && id == _uiState.value.connectedHostEndpointId) {
+                    leaveWithError("Host ne room band kar diya")
+                } else if (id in connectedEndpoints) {
+                    handleDisconnected(id)
+                }
             }
             from == "server" -> Unit
-            parts[0] == "JOIN" -> if (isHost && !isInMatch) {
+            parts[0] == "POS" -> onPosition(from, parts)
+            parts[0] == "JOIN" -> if (isHost && !isInMatch && connectedEndpoints.size < MAX_ROOM_PLAYERS - 1) {
                 peerProfiles[from] = PeerProfile(sanitizeName(parts.getOrElse(1) { "PILOT" }), weapon)
                 online?.send(from, "HOSTIS|$localUsername|$localWeaponId")
                 handleResult(from, ConnectionsStatusCodes.STATUS_OK)
@@ -554,9 +603,14 @@ class NearbyLobbyManager(context: Context) {
         }
     }
 
-    private fun onOnlineLost() {
+    private fun onOnlineLost(code: Int?) {
+        // The server answers 403 when the room already has the maximum players.
+        leaveWithError(if (code == 403) "Room full hai" else "Internet connection toot gaya")
+    }
+
+    private fun leaveWithError(message: String) {
         stopAll(resetToIdle = true)
-        _uiState.update { it.copy(errorText = "Internet connection toot gaya", statusText = "Online room band") }
+        _uiState.update { it.copy(errorText = message, statusText = "Online room band") }
     }
 
     fun startHosting(username: String, weaponId: String) {
@@ -773,7 +827,7 @@ class NearbyLobbyManager(context: Context) {
         transmit(connectedEndpoints.toList(), startPayload)
         broadcastHpSnapshot()
 
-        connectionsClient.stopAdvertising()
+        if (online == null) connectionsClient.stopAdvertising()
         _uiState.update {
             it.copy(
                 isAdvertising = false,
@@ -963,7 +1017,7 @@ class NearbyLobbyManager(context: Context) {
             }
             isInMatch = false
         }
-        if (state.role == LobbyRole.HOST) {
+        if (state.role == LobbyRole.HOST && online == null) {
             val options = AdvertisingOptions.Builder()
                 .setStrategy(Strategy.P2P_STAR)
                 .build()
@@ -985,9 +1039,15 @@ class NearbyLobbyManager(context: Context) {
     }
 
     fun stopAll(resetToIdle: Boolean = true) {
+        val wasOnline = online != null
+        positions.clear()
+        myFix = null
         online?.close()
         online = null
         OnlineStatus.reset()
+        if (hasActiveSession && wasOnline) {
+            hasActiveSession = false
+        }
         if (hasActiveSession) {
             connectionsClient.stopAdvertising()
             connectionsClient.stopDiscovery()
@@ -1261,6 +1321,13 @@ class NearbyLobbyManager(context: Context) {
                 rebuildAndBroadcastHostRoster()
                 broadcastHpSnapshot("${member.username} RECONNECTED")
                 updateHostMatchUi()
+            }
+
+            message.startsWith("SEEN|") -> {
+                val parts = message.split("|")
+                if (parts.size == 3 && _uiState.value.role == LobbyRole.HOST && parts[1] != endpointId) {
+                    shareSeenLook(parts[1], parts[2])
+                }
             }
 
             message.startsWith("LOOK|") -> {

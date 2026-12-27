@@ -117,7 +117,7 @@ fun GameAccessScreen(onGo: () -> Unit) {
                 )
                 AccessCard(
                     Icons.Outlined.LocationOn, "LOCATION",
-                    "Used to find players near you. Choose \"Precise\".",
+                    "Used in a match to know who you aim at. Choose \"Precise\".",
                     location, locationBlocked, Modifier.weight(1f), enableLocation
                 )
             }

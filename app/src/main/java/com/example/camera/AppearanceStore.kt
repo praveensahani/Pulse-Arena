@@ -58,11 +58,15 @@ object AppearanceStore {
     var version by mutableIntStateOf(0)
         private set
 
-    fun put(playerId: String, data: String): Boolean {
+    fun parse(data: String): Look? {
         val parts = data.split(";")
         val numbers = parts.map { p -> p.split(",").mapNotNull { it.toFloatOrNull() }.toFloatArray() }
-        if (numbers.isEmpty() || numbers.any { it.size != 15 }) return false
-        looks[playerId] = Look(numbers[0], numbers.getOrNull(1))
+        if (numbers.isEmpty() || numbers.any { it.size != 15 }) return null
+        return Look(numbers[0], numbers.getOrNull(1))
+    }
+
+    fun put(playerId: String, data: String): Boolean {
+        looks[playerId] = parse(data) ?: return false
         version++
         return true
     }

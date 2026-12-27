@@ -11,7 +11,7 @@ import okhttp3.WebSocketListener
 class OnlineLink(
     room: String,
     private val onMessage: (OnlineLink, String, String) -> Unit,
-    private val onFail: (OnlineLink) -> Unit
+    private val onFail: (OnlineLink, Int?) -> Unit
 ) {
     private val socket: WebSocket = client.newWebSocket(
         Request.Builder().url("$SERVER/room/$room").build(),
@@ -22,11 +22,11 @@ class OnlineLink(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                onFail(this@OnlineLink)
+                onFail(this@OnlineLink, response?.code)
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                onFail(this@OnlineLink)
+                onFail(this@OnlineLink, null)
             }
         }
     )

@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -9,7 +10,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,11 +17,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
@@ -113,9 +111,9 @@ fun ArenaHomeScreen(
 }
 
 @Composable
-private fun Heading(text: String, size: Int, modifier: Modifier = Modifier) {
+private fun Heading(text: String, size: Int, modifier: Modifier = Modifier, color: Color = Color.White) {
     Text(
-        text, modifier, color = Color.White, fontSize = size.sp,
+        text, modifier, color = color, fontSize = size.sp,
         fontFamily = OrbitronFamily, fontStyle = FontStyle.Italic
     )
 }
@@ -139,7 +137,7 @@ private fun TabLabel(label: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 private fun HomeTab(gun: WeaponSpec, modifier: Modifier, onPlay: () -> Unit) {
     Box(modifier) {
-        WeaponViewer(gun, Modifier.fillMaxSize().padding(horizontal = 60.dp, vertical = 24.dp))
+        WeaponViewer(gun, Modifier.fillMaxSize().padding(horizontal = 40.dp))
         Heading(gun.name, 28, Modifier.align(Alignment.TopStart))
         Column(Modifier.align(Alignment.BottomStart)) {
             Text(gun.weaponClass, color = NeonCyan, fontFamily = ChakraPetchFamily, fontSize = 12.sp)
@@ -236,7 +234,8 @@ private fun ModeChooser(
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White)
             }
-            Heading("CHOOSE MODE", 20)
+            Heading("CHOOSE ", 20)
+            Heading("MODE", 20, color = NeonCyan)
             Spacer(Modifier.weight(1f))
             OutlinedTextField(
                 value = username,
@@ -251,57 +250,25 @@ private fun ModeChooser(
         }
         Row(
             Modifier.weight(1f).padding(top = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            val card = Modifier.weight(1f).fillMaxHeight()
-            ModeCard("SOLO", listOf(Color(0xFFFF9D2E), Color(0xFFE0382B)), card, onSolo) { DroneArt() }
-            ModeCard("FREE FOR ALL", listOf(Color(0xFFFF4FB0), Color(0xFF6A1B9A)), card, onFreeForAll) {
-                listOf(35f, -35f).forEach {
-                    Image(painterResource(R.drawable.icon_ak), null, Modifier.fillMaxSize().rotate(it))
-                }
-            }
-            ModeCard(
-                if (teamsSoon) "TEAMS • JALD" else "TEAMS",
-                listOf(Color(0xFF2456F0), Color(0xFF101C6B)), card, { teamsSoon = true }
-            ) { Icon(Icons.Filled.Groups, null, tint = NeonCyan, modifier = Modifier.size(96.dp)) }
+            // Weights follow each picture's width so all three cards get the same height.
+            ModeCard(R.drawable.mode_solo, "Solo drone mode", Modifier.weight(512f), onSolo)
+            ModeCard(R.drawable.mode_ffa, "Free for all", Modifier.weight(590f), onFreeForAll)
+            ModeCard(R.drawable.mode_team, "Team mode, coming soon", Modifier.weight(572f)) { teamsSoon = true }
         }
+        if (teamsSoon) Text(
+            "Team mode jald aa raha hai", color = Color.White, fontFamily = ChakraPetchFamily,
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+        )
     }
 }
 
 @Composable
-private fun ModeCard(
-    title: String,
-    colors: List<Color>,
-    modifier: Modifier,
-    onClick: () -> Unit,
-    art: @Composable BoxScope.() -> Unit
-) {
-    Column(
-        modifier.clip(Shape).background(Brush.verticalGradient(colors)).clickable(onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(Modifier.weight(1f).fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center, content = art)
-        Heading(title, 16, Modifier.padding(10.dp))
-    }
-}
-
-/** Simple drawing of an enemy drone for the Solo card. */
-@Composable
-private fun DroneArt() {
-    Canvas(Modifier.fillMaxSize()) {
-        val u = size.minDimension / 10f
-        fun at(x: Float, y: Float) = Offset(center.x + x * u, center.y + y * u)
-        listOf(-1f, 1f).forEach { side ->
-            drawLine(Navy, at(0f, 0f), at(3.4f * side, -1.2f), 0.5f * u)
-            drawOval(Navy, at(3.4f * side - 1.4f, -1.8f), androidx.compose.ui.geometry.Size(2.8f * u, 0.6f * u))
-        }
-        val body = Path().apply {
-            val points = listOf(at(-2f, -0.6f), at(2f, -0.6f), at(1.2f, 1.4f), at(-1.2f, 1.4f))
-            moveTo(points[0].x, points[0].y)
-            points.drop(1).forEach { lineTo(it.x, it.y) }
-            close()
-        }
-        drawPath(body, Navy)
-        drawCircle(Color(0xFFFF4D61), 0.55f * u, at(0f, 0.3f))
-    }
+private fun ModeCard(@DrawableRes art: Int, label: String, modifier: Modifier, onClick: () -> Unit) {
+    Image(
+        painterResource(art), label,
+        modifier.fillMaxHeight().clickable(onClick = onClick),
+        contentScale = ContentScale.Fit
+    )
 }
