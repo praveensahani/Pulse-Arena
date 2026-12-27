@@ -65,6 +65,7 @@ fun RoomScreen(
     onLeave: () -> Unit,
     onStart: () -> Unit,
     onScan: () -> Unit,
+    onGun: (Int) -> Unit,
     onBack: () -> Unit,
     onDismissError: () -> Unit
 ) {
@@ -115,7 +116,7 @@ fun RoomScreen(
             }
             if (inRoom && lobby.connectedSquad.size >= 2) BluetoothBanner(boostPeers, onBoost)
             when {
-                verified -> Room(lobby, onStart, onScan) { invite = true }
+                verified -> Room(lobby, onStart, onScan, onGun) { invite = true }
                 // Joining: nothing of the room is shown until its host has answered.
                 inRoom -> Column(
                     Modifier.weight(1f).fillMaxWidth(),
@@ -243,7 +244,7 @@ private fun BigButton(
 }
 
 @Composable
-private fun ColumnScope.Room(lobby: LobbyUiState, onStart: () -> Unit, onScan: () -> Unit, onInvite: () -> Unit) {
+private fun ColumnScope.Room(lobby: LobbyUiState, onStart: () -> Unit, onScan: () -> Unit, onGun: (Int) -> Unit, onInvite: () -> Unit) {
     val isHost = lobby.role == LobbyRole.HOST
     val players = lobby.connectedSquad
 
@@ -252,7 +253,7 @@ private fun ColumnScope.Room(lobby: LobbyUiState, onStart: () -> Unit, onScan: (
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         repeat(MAX_ROOM_PLAYERS) { i ->
-            Slot(i + 1, players.getOrNull(i), Modifier.weight(1f).fillMaxHeight(), onInvite)
+            Slot(i + 1, players.getOrNull(i), Modifier.weight(1f).fillMaxHeight(), onGun, onInvite)
         }
     }
 
@@ -278,7 +279,7 @@ private val SlotArt = listOf(
 
 /** One of the six cards: name under the number, gun in the middle, HOST or READY at the bottom. */
 @Composable
-private fun Slot(number: Int, player: SquadMember?, modifier: Modifier, onInvite: () -> Unit) {
+private fun Slot(number: Int, player: SquadMember?, modifier: Modifier, onGun: (Int) -> Unit, onInvite: () -> Unit) {
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         val w = minOf(maxWidth, maxHeight * CARD_RATIO)
         val h = w / CARD_RATIO
@@ -300,12 +301,24 @@ private fun Slot(number: Int, player: SquadMember?, modifier: Modifier, onInvite
                         fontSize = small, fontFamily = OrbitronFamily, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
+                val creature = com.example.ui.components.Creatures.fromTag(player.weaponId)
                 Image(
-                    painterResource(gun.imageRes), gun.name,
-                    Modifier.cardArea(w, h, 0.08f, 0.45f, 0.92f, 0.77f)
+                    painterResource(creature?.picture ?: gun.imageRes), creature?.name ?: gun.name,
+                    Modifier.cardArea(w, h, 0.08f, 0.43f, 0.92f, 0.81f)
                         .background(Brush.radialGradient(listOf(Color(0x55FFFFFF), Color.Transparent))),
                     contentScale = ContentScale.Fit
                 )
+                // Only your own card can change its gun.
+                if (player.isLocal) {
+                    listOf(-1 to "‹", 1 to "›").forEach { (step, arrow) ->
+                        val left = if (step < 0) 0.08f else 0.7f
+                        Box(
+                            Modifier.cardArea(w, h, left, 0.72f, left + 0.22f, 0.83f)
+                                .background(Color(0x66000000), Shape).clickable { onGun(step) },
+                            contentAlignment = Alignment.Center
+                        ) { Text(arrow, color = Color.White, fontSize = (w.value * 0.18f).sp) }
+                    }
+                }
                 Box(Modifier.cardArea(w, h, 0.08f, 0.845f, 0.92f, 0.94f), contentAlignment = Alignment.Center) {
                     Text(
                         if (player.isHost) "HOST" else "READY",

@@ -15,6 +15,12 @@ object KillFeed {
     var seq by mutableLongStateOf(0L)
         private set
 
+    var shots = 0
+    var hits = 0
+    var paid = false
+    /** Player ids in the order they were eliminated. */
+    val out = androidx.compose.runtime.mutableStateListOf<String>()
+
     fun add(victim: String, killer: String, byMe: Boolean) {
         if (byMe) myKills++
         message = "$victim eliminated by $killer"
@@ -23,6 +29,10 @@ object KillFeed {
 
     fun reset() {
         myKills = 0
+        shots = 0
+        hits = 0
+        paid = false
+        out.clear()
         message = ""
         seq = 0L
     }

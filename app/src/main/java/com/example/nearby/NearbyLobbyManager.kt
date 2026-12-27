@@ -301,7 +301,7 @@ class NearbyLobbyManager(context: Context) {
 
     fun syncLocalProfile(username: String, weaponId: String) {
         localUsername = sanitizeName(username)
-        localWeaponId = weaponId
+        localWeaponId = com.example.ui.components.Creatures.tag(weaponId)
         val currentState = _uiState.value
         if (currentState.role == LobbyRole.HOST) {
             rebuildAndBroadcastHostRoster()
@@ -677,7 +677,7 @@ class NearbyLobbyManager(context: Context) {
     fun startOnline(host: Boolean, room: String, username: String, weaponId: String) {
         stopAll(resetToIdle = true)
         localUsername = sanitizeName(username)
-        localWeaponId = weaponId
+        localWeaponId = com.example.ui.components.Creatures.tag(weaponId)
         isInMatch = false
         hasActiveSession = true
         _uiState.value = LobbyUiState(
@@ -773,7 +773,7 @@ class NearbyLobbyManager(context: Context) {
             stopAll(resetToIdle = false)
         }
         localUsername = sanitizeName(username)
-        localWeaponId = weaponId
+        localWeaponId = com.example.ui.components.Creatures.tag(weaponId)
         isInMatch = false
 
         val preflightError = checkRadioPreflight()
@@ -841,7 +841,7 @@ class NearbyLobbyManager(context: Context) {
             stopAll(resetToIdle = false)
         }
         localUsername = sanitizeName(username)
-        localWeaponId = weaponId
+        localWeaponId = com.example.ui.components.Creatures.tag(weaponId)
         isInMatch = false
 
         val preflightError = checkRadioPreflight()

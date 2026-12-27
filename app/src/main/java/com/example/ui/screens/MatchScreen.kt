@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.runtime.mutableStateMapOf
 import com.example.nearby.KillFeed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -169,6 +170,14 @@ fun MatchScreen(
 ) {
     // Back opens the menu during the fight, so a stray press does not forfeit.
     var menuOpen by remember { mutableStateOf(false) }
+    // Everyone who played, kept even if they leave, for the result screens.
+    val roster = remember { mutableStateMapOf<String, SquadMember>() }
+    LaunchedEffect(Unit) { com.example.nearby.KillFeed.reset() }
+    LaunchedEffect(squad) { squad.forEach { roster[it.id] = it } }
+    LaunchedEffect(matchState.hpByPlayerId) {
+        val out = com.example.nearby.KillFeed.out
+        matchState.hpByPlayerId.forEach { (id, hp) -> if (hp <= 0 && id !in out) out.add(id) }
+    }
     BackHandler {
         if (matchState.outcome == MatchOutcome.ACTIVE) menuOpen = !menuOpen else onReturnToLobby()
     }
@@ -684,9 +693,17 @@ fun MatchScreen(
             )
         }
 
+        val winner = matchState.winnerName
+        if (matchState.outcome != MatchOutcome.ACTIVE && winner != null) {
+            val out = com.example.nearby.KillFeed.out
+            val alive = roster.values.filter { it.id !in out }.sortedByDescending { it.username == winner }
+            val ranked = alive + out.reversed().mapNotNull { roster[it] }
+            com.example.ui.components.ResultScreens(ranked, onReturnToLobby, onExitHome)
+        }
+
         // --- LAYER 6: End-of-Match Overlay ("You Win" / "You Lose") ---
         AnimatedVisibility(
-            visible = matchState.outcome != MatchOutcome.ACTIVE,
+            visible = matchState.outcome != MatchOutcome.ACTIVE && matchState.winnerName == null,
             enter = fadeIn(tween(260)) + scaleIn(tween(280), initialScale = 0.92f),
             exit = fadeOut(tween(200))
         ) {

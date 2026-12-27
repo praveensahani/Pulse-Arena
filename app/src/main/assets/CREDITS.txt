@@ -24,3 +24,7 @@ Changes: rendered to 2D animation frames with new camera angles, lighting and mu
 https://sketchfab.com/3d-models/ump-45mm-low-poly-game-ready-2f60f6d4e3664601a1e07fd5b9d5067c
 http://creativecommons.org/licenses/by/4.0/
 Changes: baked to a single static mesh, textures resized and packed, new lighting (assets/models, icon).
+
+Butterfly Revamp by topomega3, CC BY 4.0, https://sketchfab.com/topomega3 (converted)
+Coyote - Stylized 3D Model by AnimalMesh 3D, CC BY-NC 4.0 (non-commercial), https://sketchfab.com/AnimalMesh (converted)
+Eurasian Robin by Nestaeric, CC BY 4.0, https://sketchfab.com/Nestaeric (converted, perch removed)

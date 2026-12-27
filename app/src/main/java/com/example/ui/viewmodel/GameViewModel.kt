@@ -59,6 +59,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _appState = MutableStateFlow(
         AppUiState(
+            username = com.example.ui.components.GameSettings.playerName,
             hasPermissions = NearbyPermissions.hasAllPermissions(application.applicationContext)
         )
     )
@@ -274,7 +275,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val target = _detectedTarget.value
         val zone: HitZone? = target.crosshairHitZone
         // Location and clothes decide who is really in that direction.
+        com.example.nearby.KillFeed.shots++
         val picked = if (zone != null) pickTarget(target.matchedPlayerId, attackerHeadingDeg) else null
+        if (picked != null) com.example.nearby.KillFeed.hits++
         val targetId = picked?.id
         val targetName = picked?.username ?: "TARGET"
 

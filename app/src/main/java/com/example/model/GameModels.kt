@@ -138,7 +138,7 @@ object WeaponCatalog {
     )
 
     fun findById(id: String): WeaponSpec =
-        weapons.firstOrNull { it.id == id } ?: weapons.first()
+        weapons.firstOrNull { it.id == id.substringBefore('~') } ?: weapons.first()
 }
 
 sealed interface AppDestination {

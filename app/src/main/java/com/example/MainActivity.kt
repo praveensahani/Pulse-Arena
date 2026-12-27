@@ -118,6 +118,11 @@ class MainActivity : ComponentActivity() {
                                 onLeave = viewModel::stopLobbySession,
                                 onStart = viewModel::startMatch,
                                 onScan = { scanning = true },
+                                onGun = { step ->
+                                    viewModel.onWeaponSelected(
+                                        (appState.selectedWeaponIndex + step).mod(com.example.model.WeaponCatalog.weapons.size)
+                                    )
+                                },
                                 onBack = viewModel::navigateBackToHome,
                                 onDismissError = viewModel::clearLobbyError
                             )
