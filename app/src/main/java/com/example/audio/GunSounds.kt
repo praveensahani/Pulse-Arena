@@ -26,11 +26,12 @@ object GunSounds {
             "plasma_rifle" to soundPool.load(app, R.raw.gun_rifle, 1),
             "rail_pistol" to soundPool.load(app, R.raw.gun_mp5, 1),
             "pulse_shotgun" to soundPool.load(app, R.raw.gun_pistol, 1),
-            "nova_sniper" to soundPool.load(app, R.raw.gun_sniper, 1)
+            "ump45" to soundPool.load(app, R.raw.gun_ump, 1)
         )
         reload = soundPool.load(app, R.raw.gun_reload, 1)
         uspCock = soundPool.load(app, R.raw.usp_cock, 1)
         akReload = soundPool.load(app, R.raw.ak_reload, 1)
+        umpReload = soundPool.load(app, R.raw.ump_reload, 1)
         vibrator = app.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
         pool = soundPool
     }
@@ -38,10 +39,12 @@ object GunSounds {
     private var reload = 0
     private var uspCock = 0
     private var akReload = 0
+    private var umpReload = 0
     private var vibrator: android.os.Vibrator? = null
 
     /** Light tap, used when the gun is changed. */
     fun tick() {
+        if (!com.example.ui.components.GameSettings.vibrationOn) return
         if (android.os.Build.VERSION.SDK_INT >= 26) {
             vibrator?.vibrate(android.os.VibrationEffect.createOneShot(25L, 90))
         }
@@ -51,9 +54,10 @@ object GunSounds {
         val id = when (weaponId) {
             "pulse_shotgun" -> uspCock
             "plasma_rifle" -> akReload
+            "ump45" -> umpReload
             else -> reload
         }
-        val v = com.example.ui.components.GameSettings.gunVolume
+        val v = if (com.example.ui.components.GameSettings.soundOn) com.example.ui.components.GameSettings.gunVolume else 0f
         pool?.play(id, v, v, 1, 0, 1f)
     }
 
@@ -61,18 +65,19 @@ object GunSounds {
         // Heavier guns shake longer and harder.
         val (ms, power) = when (weaponId) {
             "rail_pistol" -> 22L to 110
-            "nova_sniper" -> 140L to 255
             "pulse_shotgun" -> 60L to 200
             else -> 45L to 180
         }
-        if (android.os.Build.VERSION.SDK_INT >= 26) {
+        if (!com.example.ui.components.GameSettings.vibrationOn) {
+            // Vibration switched off in the menu.
+        } else if (android.os.Build.VERSION.SDK_INT >= 26) {
             vibrator?.vibrate(android.os.VibrationEffect.createOneShot(ms, power))
         } else {
             @Suppress("DEPRECATION")
             vibrator?.vibrate(ms)
         }
         val id = ids[weaponId] ?: return
-        val v = com.example.ui.components.GameSettings.gunVolume
+        val v = if (com.example.ui.components.GameSettings.soundOn) com.example.ui.components.GameSettings.gunVolume else 0f
         pool?.play(id, v, v, 1, 0, 1f)
     }
 }

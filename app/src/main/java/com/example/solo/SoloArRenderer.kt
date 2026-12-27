@@ -182,6 +182,7 @@ class SoloArRenderer(
     private var viewportW = 1280
     private var viewportH = 720
     private var startTimeMs = SystemClock.elapsedRealtime()
+    @Volatile var paused = false
     private var lastFrameMs = SystemClock.elapsedRealtime()
     private var lastSnapshotEmitMs = 0L
 
@@ -409,7 +410,10 @@ class SoloArRenderer(
 
         val elapsedSec = (nowMs - startTimeMs) / 1000f
 
-        if (!matchFrozenRef.get()) {
+        if (paused) {
+            // Push the drones' next shots back so they do not all fire on resume.
+            drones.forEach { it.nextFireAtMs += (dtSec * 1000f).toLong() }
+        } else if (!matchFrozenRef.get()) {
             updateDronesAndProjectiles(dtSec, elapsedSec, nowMs, camX, camY, camZ, camZAxis)
         }
 
@@ -1170,7 +1174,7 @@ class SoloArRenderer(
     companion object {
         const val TOTAL_DRONES = 6
         const val MAX_DRONE_HP = 100
-        const val PLAYER_MAX_HP = 100
+        const val PLAYER_MAX_HP = 400
         const val HEALTH_BOX_HEAL = 25
         private const val HEALTH_BOX_PICKUP_DIST_M = 2.4f
         private const val PROJECTILE_DAMAGE = 12

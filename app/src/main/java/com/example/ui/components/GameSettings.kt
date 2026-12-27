@@ -1,44 +1,53 @@
 package com.example.ui.components
 
-import android.app.Activity
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.audio.ThemeMusic
+import com.example.ui.theme.ChakraPetchFamily
+import com.example.ui.theme.NeonCyan
+import com.example.ui.theme.OrbitronFamily
+import com.example.ui.theme.SignalEmerald
 
 /** All player settings, saved on the phone. */
 object GameSettings {
     private var prefs: SharedPreferences? = null
     var musicVolume by mutableFloatStateOf(1f)
     var gunVolume by mutableFloatStateOf(1f)
-    var brightness by mutableFloatStateOf(-1f) // -1 = phone default
     var hitBox by mutableStateOf(false)
+    var soundOn by mutableStateOf(true)
+    var vibrationOn by mutableStateOf(true)
     var damageNumbers by mutableStateOf(true)
     var torchButton by mutableStateOf(true)
 
     private val defaults = mapOf(
-        "torch" to Offset(0.09f, 0.32f), "shield" to Offset(0.09f, 0.47f), "scope" to Offset(0.09f, 0.62f),
-        "fire" to Offset(0.88f, 0.50f), "reload" to Offset(0.88f, 0.66f)
+        "torch" to Offset(0.09f, 0.42f), "shield" to Offset(0.19f, 0.52f), "scope" to Offset(0.09f, 0.70f),
+        "fire" to Offset(0.87f, 0.68f), "reload" to Offset(0.87f, 0.38f)
     )
     val hud = mutableStateMapOf<String, Offset>().apply { putAll(defaults) }
 
@@ -48,28 +57,23 @@ object GameSettings {
         musicVolume = p.getFloat("music", 1f)
         ThemeMusic.restore(p.getBoolean("musicOn", true))
         gunVolume = p.getFloat("gun", 1f)
-        brightness = p.getFloat("bright", -1f)
         hitBox = p.getBoolean("hitbox", false)
+        soundOn = p.getBoolean("sound", true)
+        vibrationOn = p.getBoolean("vibration", true)
         damageNumbers = p.getBoolean("damage", true)
         torchButton = p.getBoolean("torchButton", true)
-        defaults.forEach { (k, d) -> hud[k] = Offset(p.getFloat("${k}_x", d.x), p.getFloat("${k}_y", d.y)) }
+        defaults.forEach { (k, d) -> hud[k] = Offset(p.getFloat("${k}2_x", d.x), p.getFloat("${k}2_y", d.y)) }
     }
 
     fun save() {
         val e = prefs?.edit() ?: return
-        e.putBoolean("musicOn", ThemeMusic.enabled).putFloat("music", musicVolume).putFloat("gun", gunVolume).putFloat("bright", brightness)
-            .putBoolean("hitbox", hitBox).putBoolean("damage", damageNumbers).putBoolean("torchButton", torchButton)
-        hud.forEach { (k, o) -> e.putFloat("${k}_x", o.x).putFloat("${k}_y", o.y) }
+        e.putBoolean("musicOn", ThemeMusic.enabled).putFloat("music", musicVolume).putFloat("gun", gunVolume)
+            .putBoolean("hitbox", hitBox).putBoolean("sound", soundOn).putBoolean("vibration", vibrationOn).putBoolean("damage", damageNumbers).putBoolean("torchButton", torchButton)
+        hud.forEach { (k, o) -> e.putFloat("${k}2_x", o.x).putFloat("${k}2_y", o.y) }
         e.apply()
     }
 
     fun resetHud() = hud.putAll(defaults)
-
-    fun applyBrightness(activity: Activity) {
-        val attributes = activity.window.attributes
-        attributes.screenBrightness = brightness
-        activity.window.attributes = attributes
-    }
 }
 
 /** Centers a button at its saved position inside a full-screen parent. */
@@ -84,9 +88,13 @@ fun Modifier.hudPosition(key: String) = layout { measurable, constraints ->
     }
 }
 
+private val Navy = Color(0xFF07123F)
+private val Panel = Color(0x33000000)
+private val Shape = RoundedCornerShape(8.dp)
+
+/** Same look as the home screen: blue gradient, italic headings, panels and a green button. */
 @Composable
 fun SettingsDialog(onClose: () -> Unit) {
-    val activity = LocalContext.current as? Activity
     var editingHud by remember { mutableStateOf(false) }
     val close = { GameSettings.save(); onClose() }
 
@@ -95,45 +103,97 @@ fun SettingsDialog(onClose: () -> Unit) {
             HudEditor { GameSettings.save(); editingHud = false }
             return@Dialog
         }
-        Surface(Modifier.fillMaxSize(), color = Color(0xFF0B1220), contentColor = Color.White) {
+        Surface(Modifier.fillMaxSize(), color = Navy, contentColor = Color.White) {
             Column(
-                Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                Modifier.background(Brush.linearGradient(listOf(Color(0xFF0B2FD6), Color(0xFF0A1F99), Navy)))
+                    .safeDrawingPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("SETTINGS", style = MaterialTheme.typography.headlineSmall)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    MusicDisc()
-                    Text("  Disc tap karke music on/off karein")
+                    IconButton(onClick = close) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White)
+                    }
+                    Text("SETTINGS", fontSize = 22.sp, fontFamily = OrbitronFamily, fontStyle = FontStyle.Italic)
+                    Spacer(Modifier.weight(1f))
+                    Button(
+                        onClick = close, shape = Shape,
+                        colors = ButtonDefaults.buttonColors(containerColor = SignalEmerald, contentColor = Navy)
+                    ) { Text("SAVE", fontFamily = OrbitronFamily, fontStyle = FontStyle.Italic) }
                 }
-                Text("Music awaaz")
-                Slider(GameSettings.musicVolume, { GameSettings.musicVolume = it; ThemeMusic.setInMatch(false) })
-                Text("Gun awaaz")
-                Slider(GameSettings.gunVolume, { GameSettings.gunVolume = it })
-                Text("Brightness")
-                Slider(
-                    value = if (GameSettings.brightness < 0f) 0.5f else GameSettings.brightness,
-                    onValueChange = { GameSettings.brightness = it; activity?.let(GameSettings::applyBrightness) },
-                    valueRange = 0.05f..1f
-                )
-                Toggle("Hit box dikhayein", GameSettings.hitBox) { GameSettings.hitBox = it }
-                Toggle("Damage numbers", GameSettings.damageNumbers) { GameSettings.damageNumbers = it }
-                Toggle("Torch button", GameSettings.torchButton) { GameSettings.torchButton = it }
-                Button(onClick = { editingHud = true }, modifier = Modifier.fillMaxWidth()) { Text("Custom HUD") }
-                Text(
-                    "Credits: MP5 by berkanguven, AK-47 by lokeig (CC BY-NC), FPS animations by Cransh, FPS pistol by DJMaesen, Handgun by Wilbruh. Sketchfab, CC BY 4.0.",
-                    style = MaterialTheme.typography.labelSmall
-                )
-                OutlinedButton(onClick = close, modifier = Modifier.fillMaxWidth()) { Text("Save aur band karein") }
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Section("SOUND", Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            MusicDisc()
+                            Label("  Disc tap karke music on/off")
+                        }
+                        Volume("Music awaaz", GameSettings.musicVolume) {
+                            GameSettings.musicVolume = it
+                            ThemeMusic.setInMatch(false)
+                        }
+                        Volume("Gun awaaz", GameSettings.gunVolume) { GameSettings.gunVolume = it }
+                        Toggle("Gun sound", GameSettings.soundOn) { GameSettings.soundOn = it }
+                        Toggle("Vibration", GameSettings.vibrationOn) { GameSettings.vibrationOn = it }
+                    }
+                    Section("GAME", Modifier.weight(1f)) {
+                        Toggle("Hit box", GameSettings.hitBox) { GameSettings.hitBox = it }
+                        Toggle("Damage numbers", GameSettings.damageNumbers) { GameSettings.damageNumbers = it }
+                        Toggle("Torch button", GameSettings.torchButton) { GameSettings.torchButton = it }
+                        Button(
+                            onClick = { editingHud = true }, shape = Shape, modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1B2F66), contentColor = Color.White)
+                        ) { Text("CUSTOM HUD", fontFamily = OrbitronFamily, fontStyle = FontStyle.Italic) }
+                        Text(
+                            "Credits: MP5 by berkanguven, AK-47 by lokeig (CC BY-NC), FPS animations by Cransh, FPS pistol and FPS SMG by DJMaesen, Handgun by Wilbruh, UMP-45mm by BRAVO6Ghost. Sketchfab, CC BY 4.0.",
+                            color = Color(0xFFAFC0F0), fontSize = 10.sp, lineHeight = 14.sp
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
+private fun Section(title: String, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier.fillMaxHeight().background(Panel, Shape).border(1.dp, Color(0x33FFFFFF), Shape)
+            .verticalScroll(rememberScrollState()).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(title, color = NeonCyan, fontSize = 14.sp, fontFamily = OrbitronFamily, fontStyle = FontStyle.Italic)
+        content()
+    }
+}
+
+@Composable
+private fun Label(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier, color = Color.White, fontSize = 14.sp, fontFamily = ChakraPetchFamily)
+}
+
+@Composable
+private fun Volume(label: String, value: Float, onChange: (Float) -> Unit) {
+    Column {
+        Label(label)
+        Slider(
+            value, onChange,
+            colors = SliderDefaults.colors(
+                thumbColor = NeonCyan, activeTrackColor = NeonCyan, inactiveTrackColor = Color(0x33FFFFFF)
+            )
+        )
+    }
+}
+
+@Composable
 private fun Toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f))
-        Switch(checked, onChange)
+        Label(label, Modifier.weight(1f))
+        Switch(
+            checked, onChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White, checkedTrackColor = SignalEmerald,
+                uncheckedThumbColor = Color(0xFFAFC0F0), uncheckedTrackColor = Color(0x33000000)
+            )
+        )
     }
 }
 
@@ -142,7 +202,7 @@ private fun Toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit)
 private fun HudEditor(onDone: () -> Unit) {
     var area by remember { mutableStateOf(IntSize.Zero) }
     Box(Modifier.fillMaxSize().background(Color(0xEE0B1220)).onSizeChanged { area = it }) {
-        listOf("torch", "scope", "fire", "reload").forEach { key ->
+        listOf("torch", "shield", "scope", "fire", "reload").forEach { key ->
             Box(
                 Modifier
                     .hudPosition(key)
@@ -161,7 +221,7 @@ private fun HudEditor(onDone: () -> Unit) {
                         }
                     },
                 contentAlignment = Alignment.Center
-            ) { Text(key.uppercase(), color = Color.Black, style = MaterialTheme.typography.labelSmall) }
+            ) { Text(if (key == "scope") "AIM" else key.uppercase(), color = Color.Black, style = MaterialTheme.typography.labelSmall) }
         }
         Row(Modifier.align(Alignment.TopCenter).statusBarsPadding(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(onClick = { GameSettings.resetHud() }) { Text("Reset") }

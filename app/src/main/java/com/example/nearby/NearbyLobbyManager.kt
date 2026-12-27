@@ -478,7 +478,7 @@ class NearbyLobbyManager(context: Context) {
 
     fun sharePosition(fix: Fix) {
         myFix = fix
-        online?.send("*", "POS|${fix.lat}|${fix.lon}|${fix.accuracyM}")
+        net("*", "POS|${fix.lat}|${fix.lon}|${fix.accuracyM}")
     }
 
     /** Clothes seen on a player that GPS singled out. Never replaces their own scan. */
@@ -501,12 +501,11 @@ class NearbyLobbyManager(context: Context) {
     }
 
     private fun transmit(to: String, payload: Payload) {
-        val link = online
-        if (link == null) {
+        if (online == null) {
             connectionsClient.sendPayload(to, payload)
         } else {
             val bytes = payload.asBytes() ?: return
-            link.send(to, String(bytes, StandardCharsets.UTF_8))
+            net(to, String(bytes, StandardCharsets.UTF_8))
         }
     }
 
@@ -514,13 +513,158 @@ class NearbyLobbyManager(context: Context) {
         val link = online
         if (link != null && to.size > 1 && to.size == connectedEndpoints.size) {
             // One upload for the whole room; the server copies it to everyone.
-            payload.asBytes()?.let { link.send("*", String(it, StandardCharsets.UTF_8)) }
+            payload.asBytes()?.let { net("*", String(it, StandardCharsets.UTF_8)) }
         } else {
             to.forEach { transmit(it, payload) }
         }
     }
 
     private var myOnlineId: String? = null
+
+    // Optional Bluetooth path. Every message goes both ways and the first copy wins,
+    // so near players keep playing when the internet is slow or gone.
+    private var boost: NearbyBoost? = null
+    private val _boostPeers = MutableStateFlow(-1) // -1 off, else players linked over Bluetooth
+    val boostPeers: StateFlow<Int> = _boostPeers.asStateFlow()
+
+    private var sendSeq = 0L
+    private val seen = mutableSetOf<String>()
+    private val newest = mutableMapOf<String, Long>()
+    private val lastHeard = mutableMapOf<String, Long>()
+    private var lastEcho = 0L
+    private var linkDown = false
+
+    private fun net(target: String, message: String) {
+        val wrapped = "#${++sendSeq}|$message"
+        online?.send(target, wrapped)
+        boost?.send(target, wrapped)
+    }
+
+    /** Null when this message already arrived by the other path or is out of date. */
+    private fun unwrap(from: String, message: String): String? {
+        if (!message.startsWith("#")) return message
+        val bar = message.indexOf('|')
+        val n = message.substring(1, bar.coerceAtLeast(1)).toLongOrNull() ?: return null
+        lastHeard[from] = SystemClock.elapsedRealtime()
+        if (!seen.add("$from:$n")) return null
+        val body = message.substring(bar + 1)
+        val kind = body.substringBefore('|')
+        if (kind == "HP" || kind == "ROSTER" || kind == "POS") {
+            // A late copy must not undo newer state.
+            if (n < (newest["$from:$kind"] ?: 0L)) return null
+            newest["$from:$kind"] = n
+        }
+        return body
+    }
+
+    /** Call once Bluetooth is on and allowed. Safe to call again. */
+    fun startBoost() {
+        val me = myOnlineId ?: return
+        if (boost != null || online == null) return
+        val created = NearbyBoost(
+            appContext, OnlineStatus.room, me,
+            onMessage = { from, text -> mainHandler.post { if (online != null) onOnlineMessage(from, text) } },
+            onChange = { count -> mainHandler.post { if (boost != null) _boostPeers.value = count } }
+        )
+        boost = created
+        _boostPeers.value = 0
+        created.start(onFail = { mainHandler.post { if (boost === created) stopBoost() } })
+    }
+
+    fun stopBoost() {
+        boost?.stop()
+        boost = null
+        _boostPeers.value = -1
+    }
+
+    // ---- who is still there ----
+
+    private fun resetPresence() {
+        val now = SystemClock.elapsedRealtime()
+        connectedEndpoints.forEach { lastHeard[it] = now }
+        _uiState.value.connectedHostEndpointId?.let { lastHeard[it] = now }
+        lastEcho = now
+    }
+
+    private fun heartbeat(link: OnlineLink) {
+        if (link !== online) return
+        net("*", "HB")
+        checkPresence()
+        if (link === online) mainHandler.postDelayed({ heartbeat(link) }, 2000L)
+    }
+
+    private fun checkPresence() {
+        if (!isInMatch) return
+        val match = _matchState.value
+        val now = SystemClock.elapsedRealtime()
+        val isHost = _uiState.value.role == LobbyRole.HOST
+        val contested = match.hpByPlayerId.values.count { it > 0 } > 1
+        if (!contested || (!isHost && match.outcome != MatchOutcome.ACTIVE)) return
+        val peers = if (isHost) connectedEndpoints.toList()
+        else listOfNotNull(_uiState.value.connectedHostEndpointId)
+        val silent = peers.filter { now - (lastHeard[it] ?: now) > SILENCE_MS }
+        val allSilent = silent.size == peers.size
+        val iAmOffline = allSilent && (linkDown || now - lastEcho > SILENCE_MS)
+        // Blame the others only when my own side is proven to work, or someone else still answers.
+        val myLinkWorks = !linkDown && now - lastEcho < 5_000L
+        when {
+            iAmOffline && match.outcome == MatchOutcome.ACTIVE -> endMatchNow(false, "CONNECTION LOST", "Internet connection toot gaya")
+            silent.isEmpty() || (!myLinkWorks && allSilent) -> Unit
+            isHost -> silent.forEach { dropPeer(it) }
+            else -> hostGone()
+        }
+    }
+
+    /** Host side: a player stopped answering, so he is out of the match. */
+    private fun dropPeer(id: String) {
+        val name = peerProfiles[id]?.username ?: "PILOT"
+        net(id, "DROPPED")
+        handleDisconnected(id)
+        announceIfWon("$name KA CONNECTION TOOT GAYA")
+    }
+
+    private fun announceIfWon(text: String) {
+        if (_matchState.value.outcome == MatchOutcome.WIN) _matchState.update { it.copy(lastEventText = text) }
+    }
+
+    /** A guest lost the host, so nobody can referee the rest of the match. */
+    private fun hostGone() {
+        val match = _matchState.value
+        val host = _uiState.value.connectedHostEndpointId
+        val others = match.hpByPlayerId.count { (id, hp) ->
+            hp > 0 && id != match.myPlayerId && id != HOST_ID && id != host
+        }
+        val won = match.myHp > 0 && others == 0
+        endMatchNow(won, if (won) "HOST KA CONNECTION TOOT GAYA" else "HOST CHALA GAYA, MATCH KHATAM", "Host chala gaya")
+    }
+
+    /** Shows the result, then closes the room but leaves the result on screen. */
+    private fun endMatchNow(won: Boolean, text: String, lobbyText: String) {
+        _matchState.update {
+            it.copy(
+                outcome = if (won) MatchOutcome.WIN else MatchOutcome.LOSE,
+                winnerName = if (won) localUsername else it.winnerName,
+                lastEventText = text
+            )
+        }
+        stopAll(resetToIdle = false)
+        _uiState.value = LobbyUiState(errorText = lobbyText, statusText = "Online room band")
+    }
+
+    private fun onPeerLeftServer(id: String) {
+        // Still within Bluetooth reach: the heartbeat decides, not the server.
+        if (isInMatch && boost != null && SystemClock.elapsedRealtime() - (lastHeard[id] ?: 0L) < 5000L &&
+            (_boostPeers.value > 0)
+        ) return
+        val isHost = _uiState.value.role == LobbyRole.HOST
+        val isHostId = !isHost && id == _uiState.value.connectedHostEndpointId
+        when {
+            isHostId && !isInMatch -> leaveWithError("Host ne room band kar diya")
+            isHostId && _matchState.value.outcome == MatchOutcome.ACTIVE -> hostGone()
+            isHost && isInMatch && id in connectedEndpoints -> dropPeer(id)
+            id in connectedEndpoints -> handleDisconnected(id)
+        }
+    }
 
     /** A message to our own id comes straight back, which measures the ping. */
     private fun measurePing(link: OnlineLink) {
@@ -555,16 +699,25 @@ class NearbyLobbyManager(context: Context) {
         )
     }
 
-    private fun onOnlineMessage(from: String, message: String) {
+    private fun onOnlineMessage(from: String, raw: String) {
+        if (from == myOnlineId && !raw.startsWith("PING")) return
+        val message = unwrap(from, raw) ?: return
+        if (message == "HB") return
+        if (message == "DROPPED") {
+            if (isInMatch && from == _uiState.value.connectedHostEndpointId &&
+                _matchState.value.outcome == MatchOutcome.ACTIVE
+            ) endMatchNow(false, "CONNECTION LOST", "Connection toot gaya tha")
+            return
+        }
         val isHost = _uiState.value.role == LobbyRole.HOST
         val parts = message.split("|")
         val weapon = parts.getOrNull(2) ?: localWeaponId
         when {
             from == "server" && parts[0] == "YOU" -> {
                 myOnlineId = parts.getOrNull(1)
-                online?.let { measurePing(it) }
+                online?.let { measurePing(it); heartbeat(it) }
                 if (!isHost) {
-                    online?.send("*", "JOIN|$localUsername|$localWeaponId")
+                    net("*", "JOIN|$localUsername|$localWeaponId")
                     // A wrong code opens an empty room, so give up if no host answers.
                     val link = online
                     mainHandler.postDelayed({
@@ -576,23 +729,17 @@ class NearbyLobbyManager(context: Context) {
             }
             parts[0] == "PING" -> {
                 if (from == myOnlineId) {
+                    lastEcho = SystemClock.elapsedRealtime()
                     val sent = parts.getOrNull(1)?.toLongOrNull() ?: return
                     OnlineStatus.ping = (android.os.SystemClock.elapsedRealtime() - sent).toInt()
                 }
             }
-            from == "server" && parts[0] == "LEFT" -> {
-                val id = parts.getOrNull(1) ?: return
-                if (!isHost && !isInMatch && id == _uiState.value.connectedHostEndpointId) {
-                    leaveWithError("Host ne room band kar diya")
-                } else if (id in connectedEndpoints) {
-                    handleDisconnected(id)
-                }
-            }
+            from == "server" && parts[0] == "LEFT" -> parts.getOrNull(1)?.let { onPeerLeftServer(it) }
             from == "server" -> Unit
             parts[0] == "POS" -> onPosition(from, parts)
             parts[0] == "JOIN" -> if (isHost && !isInMatch && connectedEndpoints.size < MAX_ROOM_PLAYERS - 1) {
                 peerProfiles[from] = PeerProfile(sanitizeName(parts.getOrElse(1) { "PILOT" }), weapon)
-                online?.send(from, "HOSTIS|$localUsername|$localWeaponId")
+                net(from, "HOSTIS|$localUsername|$localWeaponId")
                 handleResult(from, ConnectionsStatusCodes.STATUS_OK)
             }
             parts[0] == "HOSTIS" -> if (!isHost && from !in connectedEndpoints) {
@@ -604,6 +751,14 @@ class NearbyLobbyManager(context: Context) {
     }
 
     private fun onOnlineLost(code: Int?) {
+        if (linkDown) return
+        OnlineStatus.ping = -1
+        // In a match, Bluetooth may still reach the others; the heartbeat decides.
+        if (code != 403 && isInMatch) {
+            linkDown = true
+            checkPresence()
+            return
+        }
         // The server answers 403 when the room already has the maximum players.
         leaveWithError(if (code == 403) "Room full hai" else "Internet connection toot gaya")
     }
@@ -821,6 +976,7 @@ class NearbyLobbyManager(context: Context) {
 
         initializeMatchStateOnHost()
         isInMatch = true
+        resetPresence()
         rebuildAndBroadcastHostRoster()
 
         val startPayload = Payload.fromBytes(CMD_START_MATCH.toByteArray(StandardCharsets.UTF_8))
@@ -1042,6 +1198,12 @@ class NearbyLobbyManager(context: Context) {
         val wasOnline = online != null
         positions.clear()
         myFix = null
+        stopBoost()
+        sendSeq = 0L
+        seen.clear()
+        newest.clear()
+        lastHeard.clear()
+        linkDown = false
         online?.close()
         online = null
         OnlineStatus.reset()
@@ -1283,6 +1445,7 @@ class NearbyLobbyManager(context: Context) {
         when {
             message == CMD_START_MATCH -> {
                 isInMatch = true
+                resetPresence()
                 val localId = _uiState.value.connectedSquad
                     .firstOrNull { it.isLocal }?.id ?: LOCAL_PENDING_ID
                 val initialHp = _uiState.value.connectedSquad
@@ -1358,7 +1521,11 @@ class NearbyLobbyManager(context: Context) {
             }
 
             message == CMD_LEFT_MATCH -> {
-                if (_uiState.value.role == LobbyRole.HOST) eliminateOnHost(endpointId)
+                if (_uiState.value.role == LobbyRole.HOST) {
+                    val name = peerProfiles[endpointId]?.username ?: "PILOT"
+                    eliminateOnHost(endpointId)
+                    announceIfWon("$name NE MATCH CHHOD DIYA")
+                }
             }
 
             message.startsWith(PREFIX_ROSTER) -> {
@@ -1683,6 +1850,7 @@ class NearbyLobbyManager(context: Context) {
 
     companion object {
         private const val TAG = "NearbyLobbyManager"
+        private const val SILENCE_MS = 10_000L
         private const val SERVICE_ID = "com.aistudio.pulsearena.p2p"
         const val HOST_ID = "host_node"
         private const val LOCAL_PENDING_ID = "local_pending"

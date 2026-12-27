@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
+import android.bluetooth.BluetoothAdapter
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -17,18 +20,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.model.LobbyRole
 import com.example.model.LobbyUiState
 import com.example.model.SquadMember
 import com.example.model.WeaponCatalog
 import com.example.nearby.MAX_ROOM_PLAYERS
+import com.example.nearby.NearbyPermissions
+import kotlinx.coroutines.delay
 import com.example.nearby.OnlineStatus
 import com.example.ui.components.pingColor
 import com.example.ui.theme.ChakraPetchFamily
@@ -37,13 +45,14 @@ import com.example.ui.theme.OrbitronFamily
 import com.example.ui.theme.SignalEmerald
 
 private val Navy = Color(0xFF07123F)
-private val Panel = Color(0x26FFFFFF)
 private val Shape = RoundedCornerShape(8.dp)
 
 /** Free For All: create or join a room by code, then wait for the host to start. */
 @Composable
 fun RoomScreen(
     lobby: LobbyUiState,
+    boostPeers: Int,
+    onBoost: () -> Unit,
     onCreate: (String) -> Unit,
     onJoin: (String) -> Unit,
     onLeave: () -> Unit,
@@ -60,7 +69,7 @@ fun RoomScreen(
         Column(
             Modifier.fillMaxSize()
                 .background(Brush.linearGradient(listOf(Color(0xFF0B2FD6), Color(0xFF0A1F99), Navy)))
-                .safeDrawingPadding().padding(horizontal = 16.dp, vertical = 8.dp)
+                .safeDrawingPadding().padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = back) {
@@ -83,9 +92,50 @@ fun RoomScreen(
                     color = Color(0xFFFFB4B4), fontFamily = ChakraPetchFamily
                 )
             }
+            if (inRoom && lobby.connectedSquad.size >= 2) BluetoothBanner(boostPeers, onBoost)
             if (inRoom) Room(lobby, onStart, onScan) else CreateOrJoin(onCreate, onJoin)
         }
     }
+}
+
+/** Optional: shown once two players are in. Only Bluetooth has to be on; no pairing. */
+@Composable
+private fun ColumnScope.BluetoothBanner(peers: Int, onBoost: () -> Unit) {
+    val context = LocalContext.current
+    fun ready() = NearbyPermissions.hasBoostPermissions(context) && NearbyPermissions.isBluetoothEnabled(context)
+    val turnOn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (ready()) onBoost()
+    }
+    fun enable() {
+        if (NearbyPermissions.isBluetoothEnabled(context)) onBoost()
+        else runCatching { turnOn.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }
+    }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (NearbyPermissions.hasBoostPermissions(context)) enable()
+    }
+    // Already on and allowed: connect by itself.
+    LaunchedEffect(peers < 0) {
+        while (peers < 0) {
+            if (ready()) onBoost()
+            delay(2000L)
+        }
+    }
+    Text(
+        when {
+            peers < 0 -> "On Bluetooth for better Experience  ›"
+            peers == 0 -> "Bluetooth ON · paas ke players dhoondh rahe hain…"
+            else -> "Bluetooth ON · $peers paas me jude"
+        },
+        Modifier.align(Alignment.CenterHorizontally).clip(Shape)
+            .background(Color(0x33000000))
+            .clickable(enabled = peers < 0) {
+                val needed = NearbyPermissions.boostPermissions()
+                if (NearbyPermissions.hasBoostPermissions(context) || needed.isEmpty()) enable() else ask.launch(needed)
+            }
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        color = if (peers > 0) SignalEmerald else NeonCyan,
+        fontFamily = ChakraPetchFamily, fontSize = 13.sp
+    )
 }
 
 @Composable
@@ -162,7 +212,7 @@ private fun ColumnScope.Room(lobby: LobbyUiState, onStart: () -> Unit, onScan: (
 
     Row(
         Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         repeat(MAX_ROOM_PLAYERS) { i ->
             Slot(i + 1, players.getOrNull(i), Modifier.weight(1f).fillMaxHeight())
@@ -192,38 +242,59 @@ private fun ColumnScope.Room(lobby: LobbyUiState, onStart: () -> Unit, onScan: (
     }
 }
 
-/** One of the six places: player number, name, gun and Host/Player tag. */
+private val SlotArt = listOf(
+    R.drawable.slot_1, R.drawable.slot_2, R.drawable.slot_3,
+    R.drawable.slot_4, R.drawable.slot_5, R.drawable.slot_6
+)
+
+/** One of the six places. On its card: Host/Player, then the gun, then the name. */
 @Composable
 private fun Slot(number: Int, player: SquadMember?, modifier: Modifier) {
-    Column(
-        modifier.clip(Shape).background(Panel)
-            .border(
-                if (player?.isLocal == true) 2.dp else 1.dp,
-                if (player?.isLocal == true) NeonCyan else Color(0x55FFFFFF), Shape
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        // Keep the picture's shape so the text always lands inside its bars.
+        val w = minOf(maxWidth, maxHeight * CARD_RATIO)
+        val h = w / CARD_RATIO
+        val small = (w.value * 0.085f).sp
+        Box(Modifier.size(w, h)) {
+            Image(
+                painterResource(SlotArt[number - 1]), "Player $number",
+                Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds
             )
-            .padding(6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text("PLAYER $number", fontSize = 9.sp, fontFamily = OrbitronFamily, maxLines = 1)
-        if (player == null) {
-            Icon(Icons.Filled.Add, "Empty", tint = NeonCyan)
-            Spacer(Modifier.height(12.dp))
-        } else {
-            val gun = WeaponCatalog.findById(player.weaponId)
-            Text(
-                player.username, fontFamily = ChakraPetchFamily, fontSize = 13.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis
-            )
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Image(painterResource(gun.imageRes), gun.name, Modifier.fillMaxWidth().height(50.dp))
-                Text(gun.name, fontSize = 9.sp, maxLines = 1)
+            if (player == null) {
+                Box(Modifier.cardArea(w, h, 0.15f, 0.51f, 0.85f, 0.72f), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Add, "Empty", Modifier.fillMaxHeight().aspectRatio(1f), tint = NeonCyan)
+                }
+            } else {
+                val gun = WeaponCatalog.findById(player.weaponId)
+                Box(Modifier.cardArea(w, h, 0.12f, 0.31f, 0.88f, 0.46f), contentAlignment = Alignment.Center) {
+                    Text(
+                        if (player.isHost) "HOST" else "PLAYER",
+                        color = if (player.isHost) Color(0xFFFFD24A) else Color.White,
+                        fontSize = small, fontFamily = OrbitronFamily, maxLines = 1
+                    )
+                }
+                Image(
+                    painterResource(gun.imageRes), gun.name,
+                    Modifier.cardArea(w, h, 0.14f, 0.52f, 0.86f, 0.71f)
+                        // Soft light so dark guns stand out on the blue card.
+                        .background(Brush.radialGradient(listOf(Color(0x66FFFFFF), Color.Transparent))),
+                    contentScale = ContentScale.Fit
+                )
+                Box(Modifier.cardArea(w, h, 0.33f, 0.77f, 0.91f, 0.91f), contentAlignment = Alignment.Center) {
+                    Text(
+                        player.username,
+                        color = if (player.isLocal) NeonCyan else Color.White,
+                        fontSize = small, fontFamily = ChakraPetchFamily,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
-            Text(
-                if (player.isHost) "HOST" else "PLAYER",
-                color = if (player.isHost) Color(0xFFFF9A7A) else SignalEmerald,
-                fontSize = 11.sp, fontFamily = OrbitronFamily
-            )
         }
     }
 }
+
+private const val CARD_RATIO = 456f / 510f
+
+/** Places something on a card by fractions of its width and height. */
+private fun Modifier.cardArea(w: Dp, h: Dp, left: Float, top: Float, right: Float, bottom: Float) =
+    offset(w * left, h * top).size(w * (right - left), h * (bottom - top))

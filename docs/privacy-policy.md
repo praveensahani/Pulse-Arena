@@ -17,3 +17,6 @@ Third parties: Google services used by the game (ML Kit and ARCore) may collect 
 Your choices: you can turn off permissions in Android settings, or clear the app's data to remove what is saved on your phone.
 
 Contact: [YOUR EMAIL HERE]
+
+## Bluetooth (optional)
+If you turn it on in a room, the game uses Bluetooth and nearby-device permissions to find other players of the same room who are close to you and to exchange game data with them. No pairing is needed. The game works without it.

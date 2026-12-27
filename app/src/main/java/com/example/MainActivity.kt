@@ -51,7 +51,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         com.example.audio.GunSounds.init(this)
         com.example.ui.components.GameSettings.load(this)
-        com.example.ui.components.GameSettings.applyBrightness(this)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
@@ -109,7 +108,10 @@ class MainActivity : ComponentActivity() {
                         AppDestination.Lobby -> {
                             var scanning by remember { mutableStateOf(false) }
                             com.example.ui.components.ResendScan(lobbyState, viewModel::shareLook)
+                            val boostPeers by viewModel.boostPeers.collectAsStateWithLifecycle()
                             com.example.ui.screens.RoomScreen(
+                                boostPeers = boostPeers,
+                                onBoost = viewModel::startBoost,
                                 lobby = lobbyState,
                                 onCreate = { viewModel.startOnline(true, it) },
                                 onJoin = { viewModel.startOnline(false, it) },
@@ -143,7 +145,7 @@ class MainActivity : ComponentActivity() {
                                 onToggleScope = viewModel::toggleScope,
                                 onReload = viewModel::reloadWeapon,
                                 onReturnToLobby = viewModel::returnToLobbyFromMatch,
-                                onExitHome = viewModel::navigateBackToHome
+                                onExitHome = viewModel::quitMatchToHome
                             )
                             }
                         }

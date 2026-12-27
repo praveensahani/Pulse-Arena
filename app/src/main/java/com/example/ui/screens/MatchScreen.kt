@@ -3,6 +3,12 @@ package com.example.ui.screens
 import com.example.nearby.KillFeed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.graphicsLayer
+import com.example.ui.components.BulletMarks
+import com.example.ui.components.FightMenu
+import com.example.ui.components.HudButton
+import com.example.ui.components.HudReloadButton
+import com.example.ui.components.PauseButton
+import com.example.ui.components.VerticalHudBar
 import com.example.ui.components.GameSettings
 import com.example.ui.components.hudPosition
 import com.example.ui.components.GameExtras
@@ -161,7 +167,11 @@ fun MatchScreen(
     onReturnToLobby: () -> Unit,
     onExitHome: () -> Unit
 ) {
-    BackHandler(onBack = onReturnToLobby)
+    // Back opens the menu during the fight, so a stray press does not forfeit.
+    var menuOpen by remember { mutableStateOf(false) }
+    BackHandler {
+        if (matchState.outcome == MatchOutcome.ACTIVE) menuOpen = !menuOpen else onReturnToLobby()
+    }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -357,6 +367,7 @@ fun MatchScreen(
 
         // --- LAYER 2D: First-person hands + gun ---
         if (hasCameraPermission && matchState.outcome == MatchOutcome.ACTIVE) {
+            BulletMarks(weaponHud.muzzleFlashSeq)
             FirstPersonGun(
                 weaponId = weapon.id,
                 shotSeq = weaponHud.muzzleFlashSeq,
@@ -477,26 +488,7 @@ fun MatchScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        IconButton(
-                            onClick = onReturnToLobby,
-                            modifier = Modifier.testTag("match_leave_button")
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CutCornerShape(8.dp))
-                                    .background(VoidObsidian.copy(alpha = 0.72f))
-                                    .border(1.dp, NeonCyan.copy(alpha = 0.5f), CutCornerShape(8.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = stringResource(R.string.match_leave),
-                                    tint = IceWhite,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
+                        PauseButton("match_menu_button") { menuOpen = true }
 
                         // Remind player which chest band color they wear
                         if (localPlayer != null) {
@@ -593,50 +585,47 @@ fun MatchScreen(
                 }
 
                 if (GameSettings.torchButton) {
-                Box(Modifier.hudPosition("torch").alpha(0.8f)) {
-                    TacticalCircleButton(
-                        label = "TORCH",
-                        icon = Icons.Default.CenterFocusStrong,
-                        accentColor = if (GameExtras.torchOn) NeonCyan else IceWhite,
-                        isActive = GameExtras.torchOn,
-                        sizeDp = 52,
-                        onClick = { GameExtras.torchOn = !GameExtras.torchOn },
-                        testTag = "match_torch_button"
-                    )
-                }
-                }
-                Box(Modifier.hudPosition("scope").alpha(0.8f)) {
-                    TacticalCircleButton(
-                            label = stringResource(R.string.match_scope),
-                            icon = Icons.Default.CenterFocusStrong,
-                            accentColor = if (weaponHud.isScoped) NeonCyan else IceWhite,
-                            isActive = weaponHud.isScoped,
-                            sizeDp = 58,
-                            onClick = onToggleScope,
-                            testTag = "match_scope_button"
+                    Box(Modifier.hudPosition("torch")) {
+                        HudButton(
+                            "TORCH", 52.dp, { GameExtras.torchOn = !GameExtras.torchOn },
+                            "match_torch_button", active = GameExtras.torchOn
                         )
+                    }
                 }
-                Box(Modifier.hudPosition("fire").alpha(0.8f)) {
-                    FireTriggerButton(
-                        accentColor = when {
+                Box(Modifier.hudPosition("scope")) {
+                    HudButton("AIM", 72.dp, onToggleScope, "match_scope_button", active = weaponHud.isScoped)
+                }
+                Box(Modifier.hudPosition("fire")) {
+                    HudButton(
+                        "FIRE", 90.dp, { onFire(currentHeadingDeg) }, "match_fire_button",
+                        enabled = !weaponHud.isReloading && matchState.myHp > 0,
+                        accent = when {
                             enemyShieldBlockedFromAngle -> NeonCyan
                             detectedTarget.crosshairHitZone == HitZone.HEAD -> PlasmaMagenta
-                            else -> weapon.accentColor
+                            else -> Color.White
                         },
-                        enabled = !weaponHud.isReloading && matchState.myHp > 0,
-                        cooldownProgress = weaponHud.fireCooldownProgress,
-                        onClick = { onFire(currentHeadingDeg) }
+                        progress = 1f - weaponHud.fireCooldownProgress,
+                        autoRepeat = true
                     )
                 }
-                Box(Modifier.hudPosition("reload").alpha(0.8f)) {
-                    ReloadCircleButton(
+                Box(Modifier.hudPosition("reload")) {
+                    HudReloadButton(
                         isReloading = weaponHud.isReloading,
                         progress = weaponHud.reloadProgress,
-                        accentColor = IonAmber,
                         enabled = !weaponHud.isReloading && weaponHud.ammo < weaponHud.maxAmmo,
+                        testTag = "match_reload_button",
                         onClick = onReload
                     )
                 }
+
+                VerticalHudBar(
+                    matchState.myHp, MatchUiState.MAX_HP, showMax = false, color = Color.White,
+                    modifier = Modifier.align(Alignment.CenterStart)
+                )
+                VerticalHudBar(
+                    weaponHud.ammo, weaponHud.maxAmmo, showMax = true, color = Color.White,
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                )
 
                 if (detectedTarget.crosshairHitZone != null) {
                     Text(
@@ -657,22 +646,7 @@ fun MatchScreen(
                     DamagePopup(Modifier.align(Alignment.Center).padding(start = 90.dp, bottom = 90.dp))
                 }
 
-                // BOTTOM HUD: Health Bar (100 HP) + Ammo Count
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(end = 96.dp),
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    // Health Bar (100 HP)
-                    HealthHudBar(
-                        hp = matchState.myHp,
-                        maxHp = MatchUiState.MAX_HP,
-                        modifier = Modifier.widthIn(min = 210.dp, max = 280.dp)
-                    )
-
+                Box(Modifier.align(Alignment.BottomCenter)) {
                     // Live torso swatch hint (if a person is detected with an unmatched color)
                     if (detectedTarget.detectedSwatch != null && detectedTarget.matchedUsername == null) {
                         Row(
@@ -698,17 +672,16 @@ fun MatchScreen(
                             )
                         }
                     }
-
-                    // Ammo counter & weapon badge
-                    AmmoHudBar(
-                        weapon = weapon,
-                        ammo = weaponHud.ammo,
-                        maxAmmo = weaponHud.maxAmmo,
-                        isReloading = weaponHud.isReloading,
-                        reloadProgress = weaponHud.reloadProgress
-                    )
                 }
             }
+        }
+
+        if (menuOpen && matchState.outcome == MatchOutcome.ACTIVE) {
+            FightMenu(
+                onResume = { menuOpen = false },
+                onHome = onExitHome,
+                onLobby = onReturnToLobby
+            )
         }
 
         // --- LAYER 6: End-of-Match Overlay ("You Win" / "You Lose") ---
@@ -944,312 +917,6 @@ private fun CrosshairOverlay(
             drawLine(hmColor, Offset(cx + d1, cy - d1), Offset(cx + d2, cy - d2), hmStroke, StrokeCap.Round)
             drawLine(hmColor, Offset(cx - d2, cy + d2), Offset(cx - d1, cy + d1), hmStroke, StrokeCap.Round)
             drawLine(hmColor, Offset(cx + d1, cy + d1), Offset(cx + d2, cy + d2), hmStroke, StrokeCap.Round)
-        }
-    }
-}
-
-@Composable
-private fun TacticalCircleButton(
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    accentColor: Color,
-    isActive: Boolean,
-    sizeDp: Int,
-    onClick: () -> Unit,
-    testTag: String
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.92f else 1f,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = 500f),
-        label = "tactical_scale"
-    )
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .scale(scale)
-            .size(sizeDp.dp)
-            .testTag(testTag)
-            .clip(CircleShape)
-            .background(if (isActive) accentColor.copy(alpha = 0.28f) else VoidObsidian.copy(alpha = 0.72f))
-            .border(
-                width = if (isActive) 2.dp else 1.2.dp,
-                color = accentColor.copy(alpha = if (isActive) 1f else 0.65f),
-                shape = CircleShape
-            )
-            .clickable(
-                interactionSource = interaction,
-                indication = ripple(color = accentColor),
-                onClick = onClick
-            ),
-        verticalArrangement = Arrangement.Center
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = accentColor,
-            modifier = Modifier.size(18.dp)
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = accentColor,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun FireTriggerButton(
-    accentColor: Color,
-    enabled: Boolean,
-    cooldownProgress: Float,
-    onClick: () -> Unit
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.90f else 1f,
-        animationSpec = spring(dampingRatio = 0.5f, stiffness = 650f),
-        label = "fire_scale"
-    )
-    val effective = if (enabled) accentColor else MutedSteel
-
-    val fire by rememberUpdatedState(onClick)
-    LaunchedEffect(pressed) {
-        if (pressed) {
-            kotlinx.coroutines.delay(220)
-            while (true) {
-                fire()
-                kotlinx.coroutines.delay(40)
-            }
-        }
-    }
-
-    Box(
-        modifier = Modifier
-            .scale(scale)
-            .size(84.dp)
-            .testTag("match_fire_button")
-            .clip(CircleShape)
-            .background(effective.copy(alpha = if (enabled) 0.25f else 0.12f))
-            .clickable(
-                enabled = enabled,
-                interactionSource = interaction,
-                indication = ripple(color = Color.White),
-                onClick = onClick
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val stroke = 3.dp.toPx()
-            drawCircle(
-                color = effective.copy(alpha = 0.45f),
-                style = Stroke(width = stroke)
-            )
-            val sweep = 360f * (1f - cooldownProgress.coerceIn(0f, 1f))
-            drawArc(
-                color = effective,
-                startAngle = -90f,
-                sweepAngle = sweep,
-                useCenter = false,
-                style = Stroke(width = stroke, cap = StrokeCap.Round)
-            )
-        }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(
-                imageVector = Icons.Default.GpsFixed,
-                contentDescription = stringResource(R.string.match_fire),
-                tint = if (enabled) IceWhite else MutedSteel,
-                modifier = Modifier.size(26.dp)
-            )
-            Text(
-                text = stringResource(R.string.match_fire),
-                style = MaterialTheme.typography.labelMedium,
-                color = if (enabled) IceWhite else MutedSteel,
-                fontWeight = FontWeight.Bold
-            )
-        }
-    }
-}
-
-@Composable
-private fun ReloadCircleButton(
-    isReloading: Boolean,
-    progress: Float,
-    accentColor: Color,
-    enabled: Boolean,
-    onClick: () -> Unit
-) {
-    val effective = if (isReloading || enabled) accentColor else MutedSteel
-    Box(
-        modifier = Modifier
-            .size(58.dp)
-            .testTag("match_reload_button")
-            .clip(CircleShape)
-            .background(VoidObsidian.copy(alpha = 0.72f))
-            .clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawCircle(
-                color = effective.copy(alpha = 0.35f),
-                style = Stroke(width = 2.dp.toPx())
-            )
-            if (isReloading) {
-                drawArc(
-                    color = accentColor,
-                    startAngle = -90f,
-                    sweepAngle = 360f * progress.coerceIn(0f, 1f),
-                    useCenter = false,
-                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
-                )
-            }
-        }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(
-                imageVector = Icons.Default.Refresh,
-                contentDescription = stringResource(R.string.match_reload),
-                tint = effective,
-                modifier = Modifier.size(18.dp)
-            )
-            Text(
-                text = if (isReloading) "${(progress * 100).toInt()}%" else "RLD",
-                style = MaterialTheme.typography.labelSmall,
-                color = effective,
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@Composable
-private fun HealthHudBar(
-    hp: Int,
-    maxHp: Int,
-    modifier: Modifier = Modifier
-) {
-    val ratio = (hp.toFloat() / maxHp.toFloat()).coerceIn(0f, 1f)
-    val animatedRatio by animateFloatAsState(
-        targetValue = ratio,
-        animationSpec = spring(dampingRatio = 0.75f, stiffness = 240f),
-        label = "hp_ratio"
-    )
-    val hpColor = when {
-        ratio <= 0.3f -> AlertRed
-        ratio <= 0.6f -> IonAmber
-        else -> SignalEmerald
-    }
-
-    AngledHudPanel(
-        borderColor = hpColor.copy(alpha = 0.7f),
-        backgroundColor = VoidObsidian.copy(alpha = 0.78f),
-        cornerCut = 10.dp,
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = stringResource(R.string.match_hp_label),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = hpColor
-                )
-                Text(
-                    text = "$hp / $maxHp",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = IceWhite
-                )
-            }
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(18.dp)
-            ) {
-                drawRoundRect(
-                    color = Color(0xFF1A2842),
-                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
-                )
-                drawRoundRect(
-                    color = hpColor,
-                    size = Size(size.width * animatedRatio, size.height),
-                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun AmmoHudBar(
-    weapon: WeaponSpec,
-    ammo: Int,
-    maxAmmo: Int,
-    isReloading: Boolean,
-    reloadProgress: Float
-) {
-    val ammoColor = when {
-        isReloading -> IonAmber
-        ammo <= (maxAmmo * 0.25f).toInt().coerceAtLeast(1) -> AlertRed
-        else -> weapon.accentColor
-    }
-    AngledHudPanel(
-        borderColor = ammoColor.copy(alpha = 0.7f),
-        backgroundColor = VoidObsidian.copy(alpha = 0.78f),
-        cornerCut = 10.dp,
-        modifier = Modifier.widthIn(min = 165.dp, max = 210.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (isReloading) {
-                        stringResource(R.string.match_reloading)
-                    } else {
-                        stringResource(R.string.match_ammo_label)
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ammoColor
-                )
-                Text(
-                    text = "$ammo / $maxAmmo",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = IceWhite
-                )
-            }
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
-            ) {
-                drawRoundRect(
-                    color = Color(0xFF1A2842),
-                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
-                )
-                val fill = if (isReloading) reloadProgress else (ammo.toFloat() / maxAmmo.coerceAtLeast(1))
-                drawRoundRect(
-                    color = ammoColor,
-                    size = Size(size.width * fill.coerceIn(0f, 1f), size.height),
-                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
-                )
-            }
         }
     }
 }

@@ -207,6 +207,8 @@ Player scan: the game stores numbers describing clothing colours and shares them
 
 Location: during a match your precise location is sent through our relay server to the other players in your room, to work out who is being aimed at. The game does not save it.
 
+Bluetooth (optional): if you turn it on in a room, game data is also exchanged directly with players of that room who are near you. No pairing is needed.
+
 Name and game data: your callsign and match actions are sent to other players in your room through the relay server. Anyone who has the room code can join.
 
 Saved on your phone: game settings, your age group (under 18 or 18+) and that you accepted these terms.

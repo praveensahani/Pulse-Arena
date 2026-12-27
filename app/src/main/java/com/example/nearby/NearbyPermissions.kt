@@ -11,7 +11,7 @@ import android.provider.Settings
 import androidx.core.content.ContextCompat
 
 /**
- * Location permission and shortcuts to system settings. Bluetooth is no longer used.
+ * Location permission, the optional Bluetooth ones and shortcuts to system settings.
  */
 object NearbyPermissions {
 
@@ -19,6 +19,20 @@ object NearbyPermissions {
         Manifest.permission.ACCESS_COARSE_LOCATION,
         Manifest.permission.ACCESS_FINE_LOCATION
     )
+
+    /** Asked only when the player taps the optional Bluetooth banner. */
+    fun boostPermissions(): Array<String> = buildList {
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            add(Manifest.permission.BLUETOOTH_ADVERTISE)
+            add(Manifest.permission.BLUETOOTH_CONNECT)
+            add(Manifest.permission.BLUETOOTH_SCAN)
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33) add(Manifest.permission.NEARBY_WIFI_DEVICES)
+    }.toTypedArray()
+
+    fun hasBoostPermissions(context: Context): Boolean = boostPermissions().all {
+        ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+    }
 
     fun hasAllPermissions(context: Context): Boolean {
         return requiredPermissions().all { permission ->

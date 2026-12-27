@@ -14,3 +14,13 @@ Changes: baked to a single static mesh, base colour texture resized, new lightin
 https://sketchfab.com/3d-models/ak-47-384565b1779c450b90397232163e4e6d
 http://creativecommons.org/licenses/by-nc/4.0/
 Changes: mesh baked and texture resized (assets/models); rendered with an added scope and hands (assets/guns/ak).
+
+"fps animated smg" by DJMaesen (https://sketchfab.com/bumstrum), licensed CC BY 4.0.
+https://sketchfab.com/3d-models/fps-animated-smg-ea3dad7478624495a5a46f40127b0579
+http://creativecommons.org/licenses/by/4.0/
+Changes: rendered to 2D animation frames with new camera angles, lighting and muzzle flash (assets/guns/ump).
+
+"UMP-45mm Low Poly Game Ready" by BRAVO6Ghost (https://sketchfab.com/BRAVO6Ghost), licensed CC BY 4.0.
+https://sketchfab.com/3d-models/ump-45mm-low-poly-game-ready-2f60f6d4e3664601a1e07fd5b9d5067c
+http://creativecommons.org/licenses/by/4.0/
+Changes: baked to a single static mesh, textures resized and packed, new lighting (assets/models, icon).

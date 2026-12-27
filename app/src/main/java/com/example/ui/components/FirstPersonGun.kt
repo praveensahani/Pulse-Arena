@@ -24,6 +24,8 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+private const val HIP_CANT = 9f // degrees
+
 private class Frame(val image: ImageBitmap, val x: Int, val y: Int)
 
 private fun load(context: Context, gun: String): Map<String, Frame> = runCatching {
@@ -49,8 +51,8 @@ fun FirstPersonGun(
     val context = LocalContext.current
     val gun = when (weaponId) {
         "rail_pistol" -> "mp5"
-        "nova_sniper" -> "sniper"
         "pulse_shotgun" -> "pistol"
+        "ump45" -> "ump"
         else -> "ak"
     }
     var frames by remember { mutableStateOf(emptyMap<String, Frame>()) }
@@ -76,12 +78,12 @@ fun FirstPersonGun(
 
     val fire = remember { Animatable(1f) }
     var side by remember { mutableFloatStateOf(1f) }
-    val strength = if (gun == "sniper") 2.4f else if (gun == "mp5") 0.7f else 1.2f
+    val strength = if (gun == "mp5") 0.7f else 1.2f
     LaunchedEffect(shotSeq) {
         if (shotSeq > 0L) {
             side = if (Math.random() < 0.5) -1f else 1f
             fire.snapTo(0f)
-            fire.animateTo(1f, tween(if (gun == "sniper") 600 else 170, easing = LinearEasing)) {
+            fire.animateTo(1f, tween(170, easing = LinearEasing)) {
                 val kick = (1f - value) * strength
                 GameExtras.recoil = Offset(side * kick * 7f, -kick * 18f)
             }
@@ -89,6 +91,8 @@ fun FirstPersonGun(
         }
     }
     val aim by animateFloatAsState(if (isScoped && !isReloading) 1f else 0f, tween(140), label = "aim")
+    // Held a little canted at the hip; AIM brings it upright.
+    val cant by animateFloatAsState(if (isScoped || isReloading) 0f else 1f, tween(180), label = "cant")
     val breath by rememberInfiniteTransition(label = "breath").animateFloat(
         0f, 6.2832f, infiniteRepeatable(tween(3200, easing = LinearEasing)), label = "phase"
     )
@@ -108,8 +112,10 @@ fun FirstPersonGun(
         val kick = (1f - t) * strength
         val calm = if (aiming) 0.25f else 1f
         val dx = (size.width - 960f * s) / 2f + (kotlin.math.cos(breath) * 4f + tilt * 22f) * calm + side * kick * 6f
-        val dy = (size.height - 540f * s) / 2f + kotlin.math.sin(breath * 2f) * 4f * calm + kick * 24f * calm
-        rotate(tilt * 4f * calm - side * kick * 0.8f, Offset(size.width / 2f, size.height)) {
+        // The extra drop keeps the cut-off bottom of the picture below the screen while canted.
+        val dy = (size.height - 540f * s) / 2f + kotlin.math.sin(breath * 2f) * 4f * calm + kick * 24f * calm +
+            cant * 16f * s
+        rotate(tilt * 4f * calm - side * kick * 0.8f - cant * HIP_CANT, Offset(size.width * 0.62f, size.height)) {
             translate(dx, dy) {
                 drawImage(
                     frame.image,

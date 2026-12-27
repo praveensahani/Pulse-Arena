@@ -66,6 +66,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     val lobbyState: StateFlow<LobbyUiState> = lobbyManager.uiState
     val matchState: StateFlow<MatchUiState> = lobbyManager.matchState
+    val boostPeers: StateFlow<Int> = lobbyManager.boostPeers
 
     private val _detectedTarget = MutableStateFlow(DetectedTarget())
     val detectedTarget: StateFlow<DetectedTarget> = _detectedTarget.asStateFlow()
@@ -201,6 +202,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         lobbyManager.rejectRequest(endpointId)
     }
 
+    fun startBoost() = lobbyManager.startBoost()
+
     fun startMatch() {
         lobbyManager.startMatch()
     }
@@ -214,6 +217,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         lobbyManager.stopAll(resetToIdle = true)
         _detectedTarget.value = DetectedTarget()
         _appState.update { it.copy(destination = AppDestination.Home) }
+    }
+
+    fun quitMatchToHome() {
+        returnToLobbyFromMatch()
+        navigateBackToHome()
     }
 
     fun returnToLobbyFromMatch() {

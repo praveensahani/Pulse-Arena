@@ -104,7 +104,7 @@ class GameFeedbackEngine(context: Context) {
     }
 
     private fun playPcm(pcm: ShortArray?, volume: Float, pitch: Float = 1f) {
-        if (released || pcm == null) return
+        if (released || pcm == null || !com.example.ui.components.GameSettings.soundOn) return
         audioExecutor.execute {
             if (released) return@execute
             runCatching {
@@ -135,6 +135,7 @@ class GameFeedbackEngine(context: Context) {
     }
 
     private fun vibrateOneShot(durationMs: Long, amplitude: Int) {
+        if (!com.example.ui.components.GameSettings.vibrationOn) return
         val vib = vibrator ?: return
         if (!vib.hasVibrator()) return
         runCatching {
@@ -148,6 +149,7 @@ class GameFeedbackEngine(context: Context) {
     }
 
     private fun vibratePattern(timings: LongArray, amplitudes: IntArray) {
+        if (!com.example.ui.components.GameSettings.vibrationOn) return
         val vib = vibrator ?: return
         if (!vib.hasVibrator()) return
         runCatching {

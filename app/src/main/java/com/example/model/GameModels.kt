@@ -118,22 +118,22 @@ object WeaponCatalog {
             reloadTimeMs = 2300L
         ),
         WeaponSpec(
-            id = "nova_sniper",
-            name = "SNIPER RIFLE",
-            code = "MK-IX",
-            weaponClass = "PRECISION",
-            cellType = "VOID",
+            id = "ump45",
+            name = "UMP45",
+            code = "MK-V",
+            weaponClass = "SMG",
+            cellType = "COIL",
             accentColor = NovaViolet,
-            imageRes = R.drawable.icon_sniper,
-            damage = 0.99f,
-            fireRate = 0.30f,
-            range = 0.98f,
-            energy = 0.70f,
-            tagline = "Long-rail photon rifle engineered for pinpoint locks.",
-            damagePoints = 55,
-            fireRateMs = 1150L,
-            magazineSize = 4,
-            reloadTimeMs = 2600L
+            imageRes = R.drawable.icon_ump,
+            damage = 0.80f,
+            fireRate = 0.80f,
+            range = 0.60f,
+            energy = 0.75f,
+            tagline = "Steady .45 submachine gun with a heavy round.",
+            damagePoints = 16,
+            fireRateMs = 150L,
+            magazineSize = 25,
+            reloadTimeMs = 2000L
         )
     )
 
@@ -276,7 +276,7 @@ data class MatchUiState(
     val healthBoxPopup: HealthBoxPopup? = null
 ) {
     companion object {
-        const val MAX_HP = 250
+        const val MAX_HP = 400
         const val MAX_SHIELD_USES = 3
         const val SHIELD_DURATION_MS = 6_000L
         const val HEALTH_BOX_INTERVAL_MS = 20_000L

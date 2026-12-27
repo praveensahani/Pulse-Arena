@@ -253,9 +253,9 @@ private fun ModeChooser(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // Weights follow each picture's width so all three cards get the same height.
-            ModeCard(R.drawable.mode_solo, "Solo drone mode", Modifier.weight(512f), onSolo)
-            ModeCard(R.drawable.mode_ffa, "Free for all", Modifier.weight(590f), onFreeForAll)
-            ModeCard(R.drawable.mode_team, "Team mode, coming soon", Modifier.weight(572f)) { teamsSoon = true }
+            ModeCard(R.drawable.mode_solo, "Solo drone mode", Modifier.weight(646f), onSolo)
+            ModeCard(R.drawable.mode_ffa, "Free for all", Modifier.weight(638f), onFreeForAll)
+            ModeCard(R.drawable.mode_team, "Team mode, coming soon", Modifier.weight(627f)) { teamsSoon = true }
         }
         if (teamsSoon) Text(
             "Team mode jald aa raha hai", color = Color.White, fontFamily = ChakraPetchFamily,

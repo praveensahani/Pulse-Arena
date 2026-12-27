@@ -108,6 +108,13 @@ import com.example.solo.DroneOverlayItem
 import com.example.solo.SoloArRenderer
 import com.example.solo.SoloShotResult
 import com.example.solo.SoloSnapshot
+import com.example.ui.components.BulletMarks
+import com.example.ui.components.FightMenu
+import com.example.ui.components.HudButton
+import com.example.ui.components.HudReloadButton
+import com.example.ui.components.PauseButton
+import com.example.ui.components.VerticalHudBar
+import com.example.ui.components.hudPosition
 import com.example.ui.components.AngledHudPanel
 import com.example.ui.components.FirstPersonGun
 import com.example.ui.components.FloatingHealthBoxPopupOverlay
@@ -149,7 +156,7 @@ fun SoloScreen(
     weapon: WeaponSpec,
     onExitHome: () -> Unit
 ) {
-    BackHandler(onBack = onExitHome)
+    var menuOpen by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     val activity = context as? Activity
@@ -521,6 +528,13 @@ fun SoloScreen(
         renderer.requestReset()
     }
 
+    renderer.paused = menuOpen && !isMatchEnded
+    // Back opens the pause menu while playing.
+    BackHandler {
+        if (arStatus == SoloArStatus.Ready && !isMatchEnded && hasCameraPermission) menuOpen = !menuOpen
+        else onExitHome()
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -615,6 +629,7 @@ fun SoloScreen(
 
                 // First-person hands + gun
                 if (!isMatchEnded) {
+                    BulletMarks(shotSeq)
                     FirstPersonGun(
                         weaponId = weapon.id,
                         shotSeq = shotSeq,
@@ -734,26 +749,7 @@ fun SoloScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                IconButton(
-                                    onClick = onExitHome,
-                                    modifier = Modifier.testTag("solo_back_button")
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(CutCornerShape(8.dp))
-                                            .background(VoidObsidian.copy(alpha = 0.72f))
-                                            .border(1.dp, NeonCyan.copy(alpha = 0.5f), CutCornerShape(8.dp)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                            contentDescription = stringResource(R.string.match_exit_home),
-                                            tint = IceWhite,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
+                                PauseButton("solo_menu_button") { menuOpen = true }
                                 StatusPulseBadge(
                                     label = stringResource(
                                         R.string.solo_drones_left,
@@ -845,153 +841,54 @@ fun SoloScreen(
                             )
                         }
 
-                        // Right-side controls: [Shield | 2X Scope], Fire, Reload
-                        Column(
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .padding(end = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                ShieldWallButton(
-                                    usesLeft = shieldUsesLeft,
-                                    isActive = isShieldActive,
-                                    remainingSec = shieldRemainingSec,
-                                    enabled = !isMatchEnded,
-                                    onClick = { deploySoloShield() },
-                                    testTag = "solo_shield_button"
-                                )
-
-                                SoloCircleButton(
-                                    label = stringResource(R.string.match_scope),
-                                    icon = Icons.Default.CenterFocusStrong,
-                                    accentColor = if (isScoped) NeonCyan else IceWhite,
-                                    active = isScoped,
-                                    onClick = { if (!isMatchEnded) isScoped = !isScoped },
-                                    testTag = "solo_scope_button"
-                                )
-                            }
-
-                            SoloFireButton(
-                                accentColor = if (snapshot.targetedDroneId != null && !snapshot.isCrosshairBlockedByWall) {
+                        Box(Modifier.hudPosition("shield")) {
+                            ShieldWallButton(
+                                usesLeft = shieldUsesLeft,
+                                isActive = isShieldActive,
+                                remainingSec = shieldRemainingSec,
+                                enabled = !isMatchEnded,
+                                onClick = { deploySoloShield() },
+                                testTag = "solo_shield_button"
+                            )
+                        }
+                        Box(Modifier.hudPosition("scope")) {
+                            HudButton("AIM", 72.dp, { isScoped = !isScoped }, "solo_scope_button", active = isScoped)
+                        }
+                        Box(Modifier.hudPosition("fire")) {
+                            HudButton(
+                                "FIRE", 90.dp, { triggerFire() }, "solo_fire_button",
+                                enabled = !isReloading,
+                                accent = if (snapshot.targetedDroneId != null && !snapshot.isCrosshairBlockedByWall) {
                                     PlasmaMagenta
                                 } else {
-                                    weapon.accentColor
+                                    Color.White
                                 },
-                                enabled = !isReloading && !isMatchEnded,
-                                cooldownProgress = cooldownProgress,
-                                onClick = { triggerFire() }
+                                progress = 1f - cooldownProgress
                             )
-
-                            SoloReloadButton(
+                        }
+                        Box(Modifier.hudPosition("reload")) {
+                            HudReloadButton(
                                 isReloading = isReloading,
                                 progress = reloadProgress,
-                                enabled = !isReloading && !isMatchEnded && ammo < weapon.magazineSize,
+                                enabled = !isReloading && ammo < weapon.magazineSize,
+                                testTag = "solo_reload_button",
                                 onClick = { triggerReload() }
                             )
                         }
 
-                        // Bottom bar: Player 100 HP + Weapon Info + Ammo Count
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .padding(end = 96.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Bottom
-                        ) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.Bottom
-                            ) {
-                                SoloHealthHudBar(
-                                    hp = playerHp,
-                                    maxHp = SoloArRenderer.PLAYER_MAX_HP
-                                )
-
-                                AngledHudPanel(
-                                    borderColor = weapon.accentColor.copy(alpha = 0.65f),
-                                    backgroundColor = VoidObsidian.copy(alpha = 0.78f),
-                                    cornerCut = 8.dp
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = weapon.name,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = IceWhite
-                                        )
-                                        Text(
-                                            text = "DMG ${weapon.damagePoints}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = weapon.accentColor
-                                        )
-                                    }
-                                }
-                            }
-
-                            AngledHudPanel(
-                                borderColor = (if (isReloading) IonAmber else weapon.accentColor).copy(alpha = 0.7f),
-                                backgroundColor = VoidObsidian.copy(alpha = 0.78f),
-                                cornerCut = 10.dp,
-                                modifier = Modifier.widthIn(min = 165.dp, max = 210.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(
-                                            text = if (isReloading) {
-                                                stringResource(R.string.match_reloading)
-                                            } else {
-                                                stringResource(R.string.match_ammo_label)
-                                            },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (isReloading) IonAmber else weapon.accentColor
-                                        )
-                                        Text(
-                                            text = "$ammo / ${weapon.magazineSize}",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = IceWhite
-                                        )
-                                    }
-                                    Canvas(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(8.dp)
-                                    ) {
-                                        drawRoundRect(
-                                            color = Color(0xFF1A2842),
-                                            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
-                                        )
-                                        val fill = if (isReloading) {
-                                            reloadProgress
-                                        } else {
-                                            ammo.toFloat() / weapon.magazineSize.coerceAtLeast(1)
-                                        }
-                                        drawRoundRect(
-                                            color = if (isReloading) IonAmber else weapon.accentColor,
-                                            size = Size(size.width * fill.coerceIn(0f, 1f), size.height),
-                                            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        VerticalHudBar(
+                            playerHp, SoloArRenderer.PLAYER_MAX_HP, showMax = false, color = Color.White,
+                            modifier = Modifier.align(Alignment.CenterStart)
+                        )
+                        VerticalHudBar(
+                            ammo, weapon.magazineSize, showMax = true, color = Color.White,
+                            modifier = Modifier.align(Alignment.CenterEnd)
+                        )
                     }
+                }
+
+                if (menuOpen && !isMatchEnded) {
+                    FightMenu(onResume = { menuOpen = false }, onHome = onExitHome)
                 }
 
                 // --- WIN OVERLAY ---
@@ -1117,151 +1014,6 @@ private fun SoloCrosshairOverlay(
             drawLine(hmColor, Offset(cx + d1, cy - d1), Offset(cx + d2, cy - d2), 3.dp.toPx(), StrokeCap.Round)
             drawLine(hmColor, Offset(cx - d2, cy + d2), Offset(cx - d1, cy + d1), 3.dp.toPx(), StrokeCap.Round)
             drawLine(hmColor, Offset(cx + d1, cy + d1), Offset(cx + d2, cy + d2), 3.dp.toPx(), StrokeCap.Round)
-        }
-    }
-}
-
-@Composable
-private fun SoloCircleButton(
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    accentColor: Color,
-    active: Boolean,
-    onClick: () -> Unit,
-    testTag: String
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.92f else 1f,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = 500f),
-        label = "solo_btn_scale"
-    )
-    Column(
-        modifier = Modifier
-            .scale(scale)
-            .size(58.dp)
-            .testTag(testTag)
-            .clip(CircleShape)
-            .background(if (active) accentColor.copy(alpha = 0.28f) else VoidObsidian.copy(alpha = 0.72f))
-            .border(
-                width = if (active) 2.dp else 1.2.dp,
-                color = accentColor.copy(alpha = if (active) 1f else 0.65f),
-                shape = CircleShape
-            )
-            .clickable(
-                interactionSource = interaction,
-                indication = ripple(color = accentColor),
-                onClick = onClick
-            ),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Icon(icon, contentDescription = label, tint = accentColor, modifier = Modifier.size(18.dp))
-        Text(label, style = MaterialTheme.typography.labelSmall, color = accentColor, maxLines = 1)
-    }
-}
-
-@Composable
-private fun SoloFireButton(
-    accentColor: Color,
-    enabled: Boolean,
-    cooldownProgress: Float,
-    onClick: () -> Unit
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.90f else 1f,
-        animationSpec = spring(dampingRatio = 0.5f, stiffness = 650f),
-        label = "solo_fire_scale"
-    )
-    val effective = if (enabled) accentColor else MutedSteel
-    Box(
-        modifier = Modifier
-            .scale(scale)
-            .size(84.dp)
-            .testTag("solo_fire_button")
-            .clip(CircleShape)
-            .background(effective.copy(alpha = if (enabled) 0.25f else 0.12f))
-            .clickable(
-                enabled = enabled,
-                interactionSource = interaction,
-                indication = ripple(color = Color.White),
-                onClick = onClick
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val stroke = 3.dp.toPx()
-            drawCircle(effective.copy(alpha = 0.45f), style = Stroke(width = stroke))
-            drawArc(
-                color = effective,
-                startAngle = -90f,
-                sweepAngle = 360f * (1f - cooldownProgress.coerceIn(0f, 1f)),
-                useCenter = false,
-                style = Stroke(width = stroke, cap = StrokeCap.Round)
-            )
-        }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(
-                imageVector = Icons.Default.GpsFixed,
-                contentDescription = stringResource(R.string.match_fire),
-                tint = if (enabled) IceWhite else MutedSteel,
-                modifier = Modifier.size(26.dp)
-            )
-            Text(
-                text = stringResource(R.string.match_fire),
-                style = MaterialTheme.typography.labelMedium,
-                color = if (enabled) IceWhite else MutedSteel,
-                fontWeight = FontWeight.Bold
-            )
-        }
-    }
-}
-
-@Composable
-private fun SoloReloadButton(
-    isReloading: Boolean,
-    progress: Float,
-    enabled: Boolean,
-    onClick: () -> Unit
-) {
-    val effective = if (isReloading || enabled) IonAmber else MutedSteel
-    Box(
-        modifier = Modifier
-            .size(58.dp)
-            .testTag("solo_reload_button")
-            .clip(CircleShape)
-            .background(VoidObsidian.copy(alpha = 0.72f))
-            .clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawCircle(effective.copy(alpha = 0.35f), style = Stroke(width = 2.dp.toPx()))
-            if (isReloading) {
-                drawArc(
-                    color = IonAmber,
-                    startAngle = -90f,
-                    sweepAngle = 360f * progress.coerceIn(0f, 1f),
-                    useCenter = false,
-                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
-                )
-            }
-        }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(
-                imageVector = Icons.Default.Refresh,
-                contentDescription = stringResource(R.string.match_reload),
-                tint = effective,
-                modifier = Modifier.size(18.dp)
-            )
-            Text(
-                text = if (isReloading) "${(progress * 100).toInt()}%" else "RLD",
-                style = MaterialTheme.typography.labelSmall,
-                color = effective,
-                maxLines = 1
-            )
         }
     }
 }
