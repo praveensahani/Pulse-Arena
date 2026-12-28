@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.ui.window.Dialog
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.*
@@ -38,7 +39,7 @@ import com.example.ui.theme.SignalEmerald
 private val Navy = Color(0xFF07123F)
 private val Panel = Color(0x33FFFFFF)
 private val Shape = RoundedCornerShape(6.dp)
-private val Tabs = listOf("HOME", "WEAPON", "ITEMS", "STORE")
+private val Tabs = listOf("HOME", "WEAPON", "RANK", "STORE")
 
 @Composable
 fun ArenaHomeScreen(
@@ -68,19 +69,17 @@ fun ArenaHomeScreen(
             .background(Brush.linearGradient(listOf(Color(0xFF0B2FD6), Color(0xFF0A1F99), Navy)))
     ) {
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
-            // Top bar: tabs in the middle, settings on the right
-            Box(Modifier.fillMaxWidth().height(48.dp)) {
-                com.example.ui.components.ProfileChip(Modifier.align(Alignment.CenterStart))
+            // Top bar, hidden while choosing a mode
+            if (!choosingMode) Box(Modifier.fillMaxWidth().height(48.dp)) {
+                com.example.ui.components.HomeBadge(Modifier.align(Alignment.CenterStart)) { tab = 2 }
                 Row(Modifier.align(Alignment.Center)) {
-                    Tabs.forEachIndexed { i, label ->
-                        TabLabel(label, i == tab) {
-                            tab = i
-                            choosingMode = false
-                        }
-                    }
+                    Tabs.forEachIndexed { i, label -> TabLabel(label, i == tab) { tab = i } }
                 }
-                IconButton(onClick = { settings = true }, modifier = Modifier.align(Alignment.CenterEnd)) {
-                    Icon(Icons.Filled.Settings, "Settings", tint = Color.White)
+                Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
+                    com.example.ui.components.CoinChip { tab = 3 }
+                    IconButton(onClick = { settings = true }) {
+                        Icon(Icons.Filled.Settings, "Settings", tint = Color.White)
+                    }
                 }
             }
 
@@ -90,11 +89,11 @@ fun ArenaHomeScreen(
                     onBack = goHome, onSolo = onSoloClick, onFreeForAll = onPlayClick, modifier = body
                 )
                 tab == 0 -> HomeTab(gun, body) { choosingMode = true }
-                tab == 2 -> ItemsTab(body)
                 tab == 1 -> WeaponTab(guns, index, body) {
                     com.example.audio.GunSounds.tick()
                     onWeaponSelected(it)
                 }
+                tab == 2 -> com.example.ui.components.RankTab(body)
                 else -> Box(body, contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Heading("STORE", 28)
@@ -137,15 +136,7 @@ private fun TabLabel(label: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 private fun HomeTab(gun: WeaponSpec, modifier: Modifier, onPlay: () -> Unit) {
     Box(modifier) {
-        Row(Modifier.fillMaxSize().padding(horizontal = 40.dp)) {
-            WeaponViewer(gun, Modifier.weight(1f).fillMaxHeight())
-            com.example.ui.components.Creatures.find(com.example.ui.components.GameSettings.creature)?.let {
-                com.example.ui.components.CreatureViewer(it, Modifier.weight(0.6f).fillMaxHeight().padding(bottom = 64.dp))
-            }
-            com.example.ui.components.Creatures.findPet(com.example.ui.components.GameSettings.pet)?.let {
-                com.example.ui.components.CreatureViewer(it, Modifier.weight(0.4f).fillMaxHeight(0.6f).align(Alignment.Bottom).padding(bottom = 64.dp))
-            }
-        }
+        WeaponViewer(gun, Modifier.fillMaxSize().padding(horizontal = 40.dp))
         Heading(gun.name, 28, Modifier.align(Alignment.TopStart))
         Column(Modifier.align(Alignment.BottomStart)) {
             Text(gun.weaponClass, color = NeonCyan, fontFamily = ChakraPetchFamily, fontSize = 12.sp)
@@ -156,47 +147,6 @@ private fun HomeTab(gun: WeaponSpec, modifier: Modifier, onPlay: () -> Unit) {
             colors = ButtonDefaults.buttonColors(containerColor = SignalEmerald, contentColor = Navy),
             modifier = Modifier.align(Alignment.BottomEnd).width(220.dp).height(58.dp)
         ) { Text("PLAY", fontSize = 24.sp, fontFamily = OrbitronFamily, fontStyle = FontStyle.Italic) }
-    }
-}
-
-/** Items: creatures and pets. Turn one round, tap a picture to use it. */
-@Composable
-private fun ItemsTab(modifier: Modifier) {
-    val settings = com.example.ui.components.GameSettings
-    val items = com.example.ui.components.Creatures
-    var pets by rememberSaveable { mutableStateOf(false) }
-    val list = if (pets) items.pets else items.all
-    val id = if (pets) settings.pet else settings.creature
-    val chosen = list.firstOrNull { it.id == id }
-    Column(modifier) {
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            chosen?.let { com.example.ui.components.CreatureViewer(it, Modifier.fillMaxSize()) }
-            Heading(chosen?.name ?: if (pets) "NO PET" else "NO CREATURE", 24)
-            Row(Modifier.align(Alignment.TopEnd), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("CREATURES", "PETS").forEachIndexed { i, label ->
-                    Text(
-                        label, color = if (pets == (i == 1)) NeonCyan else Color.White, fontSize = 14.sp,
-                        fontFamily = OrbitronFamily, modifier = Modifier.clickable { pets = i == 1 }.padding(8.dp)
-                    )
-                }
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            (listOf(null) + list).forEach { item ->
-                Box(
-                    Modifier.size(72.dp)
-                        .background(if (item?.id == chosen?.id) SignalEmerald.copy(alpha = 0.5f) else Panel, Shape)
-                        .clickable {
-                            if (pets) settings.pet = item?.id.orEmpty() else settings.creature = item?.id.orEmpty()
-                            settings.save()
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (item == null) Text("NONE", color = Color.White, fontSize = 12.sp)
-                    else Image(painterResource(item.picture), item.name, Modifier.fillMaxSize())
-                }
-            }
-        }
     }
 }
 
@@ -279,25 +229,30 @@ private fun ModeChooser(onBack: () -> Unit, onSolo: () -> Unit, onFreeForAll: ()
         Row(Modifier.weight(1f).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             ModeCard(R.drawable.mode_solo, "Solo drone mode", Modifier.weight(1f), onSolo)
             ModeCard(R.drawable.mode_ffa, "Free for all", Modifier.weight(1f), onFreeForAll)
-            TeamsCard(Modifier.weight(2f).fillMaxHeight())
+            TeamsCard(Modifier.weight(1f))
         }
     }
 }
 
-/** Team play is not built yet, so its two buttons stay off. */
+/** The team picture opens Create / Join; team play itself is not built yet. */
 @Composable
 private fun TeamsCard(modifier: Modifier) {
-    Column(
-        modifier.background(Panel, Shape).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Heading("TEAMS", 24)
-        Text("Coming soon", color = NeonCyan, fontFamily = ChakraPetchFamily)
-        listOf("CREATE ROOM", "JOIN ROOM").forEach {
-            Button(onClick = {}, enabled = false, shape = Shape, modifier = Modifier.fillMaxWidth()) {
-                Text(it, fontFamily = OrbitronFamily, fontStyle = FontStyle.Italic)
+    var open by remember { mutableStateOf(false) }
+    var soon by remember { mutableStateOf(false) }
+    ModeCard(R.drawable.mode_team, "Team mode", modifier) { open = true; soon = false }
+    if (open) Dialog(onDismissRequest = { open = false }) {
+        Column(
+            Modifier.width(280.dp).background(Color(0xFF0B1B52), Shape).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Heading("TEAM", 24)
+            listOf("CREATE ROOM", "JOIN ROOM").forEach {
+                Button(onClick = { soon = true }, shape = Shape, modifier = Modifier.fillMaxWidth()) {
+                    Text(it, fontFamily = OrbitronFamily, fontStyle = FontStyle.Italic)
+                }
             }
+            if (soon) Text("Team mode coming soon", color = NeonCyan, fontFamily = ChakraPetchFamily)
         }
     }
 }

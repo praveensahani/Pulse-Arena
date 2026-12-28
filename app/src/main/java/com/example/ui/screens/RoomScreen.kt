@@ -296,14 +296,16 @@ private fun Slot(number: Int, player: SquadMember?, modifier: Modifier, onGun: (
             } else {
                 val gun = WeaponCatalog.findById(player.weaponId)
                 Box(Modifier.cardArea(w, h, 0.08f, 0.3f, 0.92f, 0.4f), contentAlignment = Alignment.Center) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    com.example.ui.components.Badge(player.weaponId.substringAfter('~', "1").toIntOrNull() ?: 1, w * 0.2f)
                     Text(
                         player.username, color = if (player.isLocal) NeonCyan else Color.White,
                         fontSize = small, fontFamily = OrbitronFamily, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
+                    }
                 }
-                val creature = com.example.ui.components.Creatures.fromTag(player.weaponId)
                 Image(
-                    painterResource(creature?.picture ?: gun.imageRes), creature?.name ?: gun.name,
+                    painterResource(gun.imageRes), gun.name,
                     Modifier.cardArea(w, h, 0.08f, 0.43f, 0.92f, 0.81f)
                         .background(Brush.radialGradient(listOf(Color(0x55FFFFFF), Color.Transparent))),
                     contentScale = ContentScale.Fit

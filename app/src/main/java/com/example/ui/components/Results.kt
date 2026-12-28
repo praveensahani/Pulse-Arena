@@ -3,6 +3,10 @@ package com.example.ui.components
 import android.content.Context
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,13 +31,10 @@ import kotlinx.coroutines.delay
 private val XpNeeded = listOf(250, 500, 1000, 2000, 5000, 10000, 10000)
 private val XpByRank = listOf(125, 100, 75, 50, 35, 25)
 private val CoinsByRank = listOf(6, 4, 3, 2, 1, 1)
-private val BadgeColors = listOf(
-    0xFF8D6E63, 0xFF90A4AE, 0xFFFFB300, 0xFF26A69A, 0xFF29B6F6, 0xFF7E57C2, 0xFFE53935, 0xFFFF4081
-)
 private val Night = Color(0xFF0B1B52)
 
 /** Level, XP into that level, and XP the level needs (0 at the last level). */
-private fun levelOf(total: Int): Triple<Int, Int, Int> {
+internal fun levelOf(total: Int): Triple<Int, Int, Int> {
     var left = total
     XpNeeded.forEachIndexed { i, need ->
         if (left < need) return Triple(i + 1, left, need)
@@ -44,13 +45,29 @@ private fun levelOf(total: Int): Triple<Int, Int, Int> {
 
 private fun Context.progress() = getSharedPreferences("progress", Context.MODE_PRIVATE)
 
+private val RankNames = listOf(
+    "BRONZE", "SILVER", "GOLD", "PLATINUM", "DIAMOND", "MASTER", "ELITE MASTER", "GRAND MASTER"
+)
+/** Where each badge picture has its ribbon, as a fraction of its height. */
+private val Ribbon = listOf(0.74f, 0.74f, 0.74f, 0.75f, 0.75f, 0.83f, 0.76f, 0.775f)
+private val BadgeArt = listOf(
+    R.drawable.rank_1, R.drawable.rank_2, R.drawable.rank_3, R.drawable.rank_4,
+    R.drawable.rank_5, R.drawable.rank_6, R.drawable.rank_7, R.drawable.rank_8
+)
+
+/** A rank badge; large ones carry the rank name on the ribbon. */
 @Composable
-private fun Badge(level: Int, size: Dp) {
-    val shape = CutCornerShape(30)
-    Box(
-        Modifier.size(size).background(Color(BadgeColors[level - 1]), shape).border(2.dp, Color.White, shape),
-        contentAlignment = Alignment.Center
-    ) { Text("$level", color = Color.White, fontSize = (size.value * 0.45f).sp, fontWeight = FontWeight.Black) }
+fun Badge(level: Int, size: Dp) {
+    val i = level.coerceIn(1, 8) - 1
+    Box(Modifier.size(size), contentAlignment = Alignment.TopCenter) {
+        Image(painterResource(BadgeArt[i]), RankNames[i], Modifier.fillMaxSize())
+        if (size >= 90.dp) Text(
+            RankNames[i], color = Color.White, fontWeight = FontWeight.Black, maxLines = 1,
+            fontSize = (size.value * 0.062f).sp,
+            style = TextStyle(shadow = Shadow(Color.Black, blurRadius = 6f)),
+            modifier = Modifier.offset(y = size * (Ribbon[i] - 0.05f))
+        )
+    }
 }
 
 @Composable
@@ -61,26 +78,55 @@ private fun Coins(amount: String) {
     }
 }
 
-/** Badge and coins on the home screen; tap to see all eight badges. */
+/** The player's badge on the home screen; tap to open the Rank tab. */
 @Composable
-fun ProfileChip(modifier: Modifier) {
-    val saved = LocalContext.current.progress()
-    val level = levelOf(saved.getInt("xp", 0)).first
-    var all by remember { mutableStateOf(false) }
-    Row(
-        modifier.clickable { all = true },
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Badge(level, 32.dp)
-        Coins("${saved.getInt("coins", 0)}")
+fun HomeBadge(modifier: Modifier, onClick: () -> Unit) {
+    Row(modifier.clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+        Badge(GameSettings.level, 46.dp)
+        Text(" " + RankNames[GameSettings.level - 1], color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
-    if (all) Dialog(onDismissRequest = { all = false }) {
-        Column(Modifier.background(Night).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("BADGES", color = Color.White, fontWeight = FontWeight.Bold)
-            (1..8).chunked(4).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    row.forEach { Box(Modifier.alpha(if (it <= level) 1f else 0.3f)) { Badge(it, 48.dp) } }
+}
+
+/** Coin balance with a plus button that opens the Store. */
+@Composable
+fun CoinChip(onStore: () -> Unit) {
+    val coins = LocalContext.current.progress().getInt("coins", 0)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Coins("$coins")
+        Text(
+            "+", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black,
+            modifier = Modifier.clickable(onClick = onStore).padding(horizontal = 10.dp)
+        )
+    }
+}
+
+/** All eight ranks in one line, with what the next one still needs. */
+@Composable
+fun RankTab(modifier: Modifier) {
+    val (level, into, need) = levelOf(LocalContext.current.progress().getInt("xp", 0))
+    val list = rememberLazyListState((level - 2).coerceAtLeast(0))
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("YOUR RANK: ${RankNames[level - 1]}", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
+        Text(
+            if (need == 0) "Highest rank reached" else "${need - into} XP more for ${RankNames[level]}  ($into/$need)",
+            color = Color.White, fontSize = 13.sp
+        )
+        LinearProgressIndicator(
+            progress = { if (need == 0) 1f else into.toFloat() / need },
+            modifier = Modifier.padding(6.dp).width(280.dp).height(8.dp)
+        )
+        LazyRow(
+            Modifier.weight(1f).fillMaxWidth(), state = list,
+            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically
+        ) {
+            items(8) { i ->
+                Column(
+                    Modifier.background(if (i + 1 == level) Color(0x553E7BFF) else Color.Transparent).padding(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(Modifier.alpha(if (i < level) 1f else 0.4f)) { Badge(i + 1, 130.dp) }
+                    Text("RANK ${i + 1} · ${RankNames[i]}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(if (i == 0) "Start" else "${XpNeeded[i - 1]} XP from ${RankNames[i - 1]}", color = Color.White, fontSize = 11.sp)
                 }
             }
         }
@@ -100,6 +146,7 @@ fun ResultScreens(ranked: List<SquadMember>, onPlayAgain: () -> Unit, onHome: ()
             KillFeed.paid = true
             val saved = context.progress()
             total = saved.getInt("xp", 0) + XpByRank[mine]
+            GameSettings.level = levelOf(total).first
             saved.edit().putInt("xp", total).putInt("coins", saved.getInt("coins", 0) + CoinsByRank[mine]).apply()
         }
         delay(5000)

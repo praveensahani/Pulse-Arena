@@ -55,6 +55,11 @@ jobs:
       - name: Build release APK
         run: gradle :app:assembleRelease :app:bundleRelease --no-configuration-cache --stacktrace
 
+      - name: Show signing fingerprints (for Firebase)
+        run: |
+          SIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$SIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk | grep "certificate SHA"
+
       - name: Publish to Releases
         env:
           GH_TOKEN: ${{ github.token }}

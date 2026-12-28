@@ -54,10 +54,11 @@ object GameSettings {
 
     var playerName by mutableStateOf("PILOT")
 
-    var creature by mutableStateOf("")
-    var pet by mutableStateOf("")
+
+    var level by mutableIntStateOf(1)
 
     fun load(context: Context) {
+        level = levelOf(context.getSharedPreferences("progress", Context.MODE_PRIVATE).getInt("xp", 0)).first
         val p = context.getSharedPreferences("game_settings", Context.MODE_PRIVATE)
         prefs = p
         playerName = p.getString("name", null) ?: run {
@@ -65,8 +66,6 @@ object GameSettings {
             p.edit().putString("name", fresh).apply()
             fresh
         }
-        creature = p.getString("creature", "").orEmpty()
-        pet = p.getString("pet", "").orEmpty()
         musicVolume = p.getFloat("music", 1f)
         ThemeMusic.restore(p.getBoolean("musicOn", true))
         gunVolume = p.getFloat("gun", 1f)
@@ -81,8 +80,6 @@ object GameSettings {
     fun save() {
         val e = prefs?.edit() ?: return
         e.putString("name", playerName)
-        e.putString("creature", creature)
-        e.putString("pet", pet)
         e.putBoolean("musicOn", ThemeMusic.enabled).putFloat("music", musicVolume).putFloat("gun", gunVolume)
             .putBoolean("hitbox", hitBox).putBoolean("sound", soundOn).putBoolean("vibration", vibrationOn).putBoolean("damage", damageNumbers).putBoolean("torchButton", torchButton)
         hud.forEach { (k, o) -> e.putFloat("${k}2_x", o.x).putFloat("${k}2_y", o.y) }
@@ -171,7 +168,7 @@ fun SettingsDialog(onClose: () -> Unit) {
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1B2F66), contentColor = Color.White)
                         ) { Text("CUSTOM HUD", fontFamily = OrbitronFamily, fontStyle = FontStyle.Italic) }
                         Text(
-                            "Credits: MP5 by berkanguven. Butterfly Revamp by topomega3 (CC BY 4.0). Coyote by AnimalMesh 3D (CC BY-NC 4.0). Eurasian Robin by Nestaeric (CC BY 4.0), AK-47 by lokeig (CC BY-NC), FPS animations by Cransh, FPS pistol and FPS SMG by DJMaesen, Handgun by Wilbruh, UMP-45mm by BRAVO6Ghost. Sketchfab, CC BY 4.0.",
+                            "Credits: MP5 by berkanguven, AK-47 by lokeig (CC BY-NC), FPS animations by Cransh, FPS pistol and FPS SMG by DJMaesen, Handgun by Wilbruh, UMP-45mm by BRAVO6Ghost. Sketchfab, CC BY 4.0.",
                             color = Color(0xFFAFC0F0), fontSize = 10.sp, lineHeight = 14.sp
                         )
                     }
