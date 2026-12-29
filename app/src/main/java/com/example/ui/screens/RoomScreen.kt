@@ -6,10 +6,11 @@ import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import androidx.activity.compose.rememberLauncherForActivityResult
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
@@ -184,15 +185,18 @@ private fun ColumnScope.CreateOrJoin(onCreate: (String) -> Unit, onJoin: (String
 
     val context = LocalContext.current
     var scanError by remember { mutableStateOf<String?>(null) }
+    // The scanner is part of the app and reads the code on the phone itself.
+    val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val text = result.contents ?: return@rememberLauncherForActivityResult
+        val found = QR_TEXT.matchEntire(text)?.groupValues?.get(1)
+        if (found != null) onJoin(found) else scanError = "This is not a Pulse Arena QR"
+    }
     fun scanQr() {
         scanError = null
-        GmsBarcodeScanning.getClient(context).startScan()
-            .addOnSuccessListener { result ->
-                // Only our own QR codes are accepted.
-                val found = QR_TEXT.matchEntire(result.rawValue.orEmpty())?.groupValues?.get(1)
-                if (found != null) onJoin(found) else scanError = "This is not a Pulse Arena QR"
-            }
-            .addOnFailureListener { scanError = "Scanner did not open. Check your internet and try again" }
+        scanner.launch(
+            ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                .setPrompt("Scan the room QR").setBeepEnabled(false)
+        )
     }
 
     Column(

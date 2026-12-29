@@ -168,7 +168,7 @@ fun SettingsDialog(onClose: () -> Unit) {
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1B2F66), contentColor = Color.White)
                         ) { Text("CUSTOM HUD", fontFamily = OrbitronFamily, fontStyle = FontStyle.Italic) }
                         Text(
-                            "Credits: MP5 by berkanguven, AK-47 by lokeig (CC BY-NC), FPS animations by Cransh, FPS pistol and FPS SMG by DJMaesen, Handgun by Wilbruh, UMP-45mm by BRAVO6Ghost. Sketchfab, CC BY 4.0.",
+                            "Credits: MP5 by Stein Games. M16 by Mateusz Wolinski, AK-47 by lokeig (CC BY-NC), FPS animations by Cransh, FPS pistol and FPS SMG by DJMaesen, Handgun by Wilbruh, UMP-45mm by BRAVO6Ghost. Sketchfab, CC BY 4.0.",
                             color = Color(0xFFAFC0F0), fontSize = 10.sp, lineHeight = 14.sp
                         )
                     }
@@ -224,9 +224,9 @@ private fun Toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit)
 
 /** Drag each circle to where the button should be. */
 @Composable
-private fun HudEditor(onDone: () -> Unit) {
+internal fun HudEditor(onDone: () -> Unit) {
     var area by remember { mutableStateOf(IntSize.Zero) }
-    Box(Modifier.fillMaxSize().background(Color(0xEE0B1220)).onSizeChanged { area = it }) {
+    Box(Modifier.fillMaxSize().background(Color(0xEE0B1220)).swallowTaps().onSizeChanged { area = it }) {
         listOf("torch", "shield", "scope", "fire", "reload").forEach { key ->
             Box(
                 Modifier

@@ -26,9 +26,11 @@ object GunSounds {
             "plasma_rifle" to soundPool.load(app, R.raw.gun_rifle, 1),
             "rail_pistol" to soundPool.load(app, R.raw.gun_mp5, 1),
             "pulse_shotgun" to soundPool.load(app, R.raw.gun_pistol, 1),
-            "ump45" to soundPool.load(app, R.raw.gun_ump, 1)
+            "ump45" to soundPool.load(app, R.raw.gun_ump, 1),
+            "m16" to soundPool.load(app, R.raw.gun_m16, 1)
         )
         reload = soundPool.load(app, R.raw.gun_reload, 1)
+        m16Reload = soundPool.load(app, R.raw.m16_reload, 1)
         uspCock = soundPool.load(app, R.raw.usp_cock, 1)
         akReload = soundPool.load(app, R.raw.ak_reload, 1)
         umpReload = soundPool.load(app, R.raw.ump_reload, 1)
@@ -37,6 +39,7 @@ object GunSounds {
     }
 
     private var reload = 0
+    private var m16Reload = 0
     private var uspCock = 0
     private var akReload = 0
     private var umpReload = 0
@@ -55,6 +58,7 @@ object GunSounds {
             "pulse_shotgun" -> uspCock
             "plasma_rifle" -> akReload
             "ump45" -> umpReload
+            "m16" -> m16Reload
             else -> reload
         }
         val v = if (com.example.ui.components.GameSettings.soundOn) com.example.ui.components.GameSettings.gunVolume else 0f

@@ -28,7 +28,7 @@ import com.example.nearby.KillFeed
 import kotlinx.coroutines.delay
 
 /** XP needed to leave levels 1 to 7. Level 8 is the last. */
-private val XpNeeded = listOf(250, 500, 1000, 2000, 5000, 10000, 10000)
+private val XpNeeded = listOf(250, 500, 1000, 2000, 5000, 10000, 25000)
 private val XpByRank = listOf(125, 100, 75, 50, 35, 25)
 private val CoinsByRank = listOf(6, 4, 3, 2, 1, 1)
 private val Night = Color(0xFF0B1B52)

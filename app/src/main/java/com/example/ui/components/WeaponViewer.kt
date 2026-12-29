@@ -35,7 +35,7 @@ fun WeaponViewer(gun: WeaponSpec, modifier: Modifier = Modifier) {
     LaunchedEffect(gun.id, touching) {
         if (touching) return@LaunchedEffect
         val turn = when (gun.id) {
-            "pulse_shotgun", "plasma_rifle", "ump45" -> 628.3185f // one full circle of a 3D model in drag pixels
+            "pulse_shotgun", "plasma_rifle", "ump45", "rail_pistol", "m16" -> 628.3185f // one full circle of a 3D model in drag pixels
             else -> 0f
         }
         val x = if (turn > 0f) dragX.IEEErem(turn) else dragX
@@ -81,6 +81,16 @@ fun WeaponViewer(gun: WeaponSpec, modifier: Modifier = Modifier) {
             )
             "ump45" -> AndroidView(
                 factory = { Gun3DView(it, "ump45") },
+                update = { it.setPose(dragX * 0.01f, dragY * 0.008f, zoom) },
+                modifier = Modifier.fillMaxSize()
+            )
+            "rail_pistol" -> AndroidView(
+                factory = { Gun3DView(it, "mp5") },
+                update = { it.setPose(dragX * 0.01f, dragY * 0.008f, zoom) },
+                modifier = Modifier.fillMaxSize()
+            )
+            "m16" -> AndroidView(
+                factory = { Gun3DView(it, "m16") },
                 update = { it.setPose(dragX * 0.01f, dragY * 0.008f, zoom) },
                 modifier = Modifier.fillMaxSize()
             )

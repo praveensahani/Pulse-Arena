@@ -51,6 +51,7 @@ fun FirstPersonGun(
     val context = LocalContext.current
     val gun = when (weaponId) {
         "rail_pistol" -> "mp5"
+        "m16" -> "m16"
         "pulse_shotgun" -> "pistol"
         "ump45" -> "ump"
         else -> "ak"

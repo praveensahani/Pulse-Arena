@@ -24,3 +24,9 @@ Changes: rendered to 2D animation frames with new camera angles, lighting and mu
 https://sketchfab.com/3d-models/ump-45mm-low-poly-game-ready-2f60f6d4e3664601a1e07fd5b9d5067c
 http://creativecommons.org/licenses/by/4.0/
 Changes: baked to a single static mesh, textures resized and packed, new lighting (assets/models, icon).
+MP5 (PBR) by Stein Games, CC BY 4.0, https://sketchfab.com/jvitor17 (converted)
+MP5 first-person animations by Cransh, CC BY 4.0, https://sketchfab.com/ccransh (rendered to frames)
+MP5 sound: jigokukarano_sisya (trimmed)
+M16 Assault Rifle by Mateusz Wolinski, CC BY 4.0, https://sketchfab.com/jeandiz (converted)
+M16 first-person frames use the hands and animations by Cransh (CC BY 4.0)
+M16 sounds: sovetsky_rastov72 and freesound_community (trimmed)

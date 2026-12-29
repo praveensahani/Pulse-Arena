@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.clickable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -134,11 +135,16 @@ fun PauseButton(testTag: String, onClick: () -> Unit) {
 @Composable
 fun FightMenu(onResume: () -> Unit, onHome: () -> Unit, onLobby: (() -> Unit)? = null) {
     val online = onLobby != null
+    var editingHud by remember { mutableStateOf(false) }
+    if (editingHud) {
+        val done = { GameSettings.save(); editingHud = false }
+        androidx.activity.compose.BackHandler(onBack = done)
+        HudEditor(done)
+        return
+    }
     Box(
         // Swallows touches so the buttons underneath cannot be pressed.
-        Modifier.fillMaxSize().background(Color(0x99000000)).pointerInput(Unit) {
-            awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
-        },
+        Modifier.fillMaxSize().background(Color(0x99000000)).swallowTaps(),
         contentAlignment = Alignment.Center
     ) {
         Row(
@@ -155,7 +161,7 @@ fun FightMenu(onResume: () -> Unit, onHome: () -> Unit, onLobby: (() -> Unit)? =
                 MenuButton("RESUME", Color(0xFF17934F), onResume, "menu_resume") {
                     Icon(Icons.Filled.PlayArrow, null)
                 }
-                if (onLobby != null) MenuButton("ROOM PAR JAYEIN", Color(0xFF233A66), onLobby, "menu_lobby")
+                if (onLobby != null) MenuButton("BACK TO ROOM", Color(0xFF233A66), onLobby, "menu_lobby")
                 MenuButton("HOME", Color(0xFF233A66), onHome, "menu_home") {
                     Icon(Icons.Filled.Home, null)
                 }
@@ -164,6 +170,8 @@ fun FightMenu(onResume: () -> Unit, onHome: () -> Unit, onLobby: (() -> Unit)? =
                 MenuSwitch("Gun sound", GameSettings.soundOn) { GameSettings.soundOn = it; GameSettings.save() }
                 MenuSwitch("Vibration", GameSettings.vibrationOn) { GameSettings.vibrationOn = it; GameSettings.save() }
                 if (online) MenuSwitch("Hit Box", GameSettings.hitBox) { GameSettings.hitBox = it; GameSettings.save() }
+                if (online) MenuSwitch("Torch", GameExtras.torchOn) { GameExtras.torchOn = it }
+                MenuButton("EDIT HUD", Color(0xFF233A66), { editingHud = true }, "menu_edit_hud")
             }
         }
     }
@@ -189,3 +197,8 @@ private fun MenuSwitch(label: String, checked: Boolean, onChange: (Boolean) -> U
         Switch(checked, onChange)
     }
 }
+
+/** Keeps touches away from whatever is underneath without cancelling taps on top. */
+@Composable
+internal fun Modifier.swallowTaps(): Modifier =
+    clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) {}

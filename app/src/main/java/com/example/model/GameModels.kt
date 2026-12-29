@@ -100,6 +100,24 @@ object WeaponCatalog {
             reloadTimeMs = 1300L
         ),
         WeaponSpec(
+            id = "m16",
+            name = "M16",
+            code = "A3",
+            weaponClass = "RIFLE",
+            cellType = "COIL",
+            accentColor = PlasmaMagenta,
+            imageRes = R.drawable.icon_m16,
+            damage = 1.66f,
+            fireRate = 0.76f,
+            range = 0.85f,
+            energy = 0.94f,
+            tagline = "Accurate assault rifle for longer range.",
+            damagePoints = 14,
+            fireRateMs = 130L,
+            magazineSize = 30,
+            reloadTimeMs = 1600L
+        ),
+        WeaponSpec(
             id = "pulse_shotgun",
             name = "USP",
             code = "MK-VII",
