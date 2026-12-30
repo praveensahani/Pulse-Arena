@@ -86,12 +86,12 @@ fun WeaponViewer(gun: WeaponSpec, modifier: Modifier = Modifier) {
             )
             "rail_pistol" -> AndroidView(
                 factory = { Gun3DView(it, "mp5") },
-                update = { it.setPose(dragX * 0.01f, dragY * 0.008f, zoom) },
+                update = { it.setPose(SIDE_VIEW + dragX * 0.01f, dragY * 0.008f, zoom) },
                 modifier = Modifier.fillMaxSize()
             )
             "m16" -> AndroidView(
                 factory = { Gun3DView(it, "m16") },
-                update = { it.setPose(dragX * 0.01f, dragY * 0.008f, zoom) },
+                update = { it.setPose(SIDE_VIEW + dragX * 0.01f, dragY * 0.008f, zoom) },
                 modifier = Modifier.fillMaxSize()
             )
             else -> Image(

@@ -76,7 +76,9 @@ fun RoomScreen(
     // A guest has no squad until the host of that code replies.
     val verified = inRoom && (lobby.role == LobbyRole.HOST || lobby.connectedSquad.isNotEmpty())
     var invite by remember { mutableStateOf(false) }
-    if (invite && verified) InviteDialog(lobby.connectedSquad.size) { invite = false }
+    val teamMode = lobby.connectedSquad.any { it.isHost && com.example.ui.components.Teams.of(it.weaponId).isNotEmpty() }
+    if (invite && teamMode) TeamInvite(OnlineStatus.room) { invite = false }
+    if (invite && verified && !teamMode) InviteDialog(lobby.connectedSquad.size) { invite = false }
 
     Surface(Modifier.fillMaxSize(), color = Navy, contentColor = Color.White) {
         Column(
@@ -117,6 +119,7 @@ fun RoomScreen(
             }
             if (inRoom && lobby.connectedSquad.size >= 2) BluetoothBanner(boostPeers, onBoost)
             when {
+                verified && teamMode -> TeamRoom(lobby.connectedSquad, lobby.role == LobbyRole.HOST, onStart, onScan, onGun) { invite = true }
                 verified -> Room(lobby, onStart, onScan, onGun) { invite = true }
                 // Joining: nothing of the room is shown until its host has answered.
                 inRoom -> Column(
@@ -127,7 +130,12 @@ fun RoomScreen(
                     CircularProgressIndicator(color = NeonCyan)
                     Text("Checking code…", fontFamily = ChakraPetchFamily)
                 }
-                else -> CreateOrJoin(onCreate, onJoin)
+                else -> CreateOrJoin(onCreate) { code ->
+                    // A team code is the room code plus A or B.
+                    val side = if (code.length == 7 && code.last() in "AB") code.takeLast(1) else ""
+                    com.example.ui.components.GameSettings.team = side
+                    onJoin(code.dropLast(side.length))
+                }
             }
         }
     }
@@ -301,7 +309,7 @@ private fun Slot(number: Int, player: SquadMember?, modifier: Modifier, onGun: (
                 val gun = WeaponCatalog.findById(player.weaponId)
                 Box(Modifier.cardArea(w, h, 0.08f, 0.3f, 0.92f, 0.4f), contentAlignment = Alignment.Center) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                    com.example.ui.components.Badge(player.weaponId.substringAfter('~', "1").toIntOrNull() ?: 1, w * 0.2f)
+                    com.example.ui.components.Badge(player.weaponId.split('~').getOrNull(1)?.toIntOrNull() ?: 1, w * 0.2f)
                     Text(
                         player.username, color = if (player.isLocal) NeonCyan else Color.White,
                         fontSize = small, fontFamily = OrbitronFamily, maxLines = 1, overflow = TextOverflow.Ellipsis
@@ -368,7 +376,7 @@ private fun InviteDialog(count: Int, onClose: () -> Unit) {
     }
 }
 
-private fun qrBitmap(text: String): Bitmap {
+internal fun qrBitmap(text: String): Bitmap {
     val size = 480
     val bits = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, size, size)
     val pixels = IntArray(size * size) {

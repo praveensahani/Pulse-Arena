@@ -56,6 +56,8 @@ object GameSettings {
 
 
     var level by mutableIntStateOf(1)
+    /** "A" or "B" in team mode, empty otherwise; not saved. */
+    var team by mutableStateOf("")
 
     fun load(context: Context) {
         level = levelOf(context.getSharedPreferences("progress", Context.MODE_PRIVATE).getInt("xp", 0)).first

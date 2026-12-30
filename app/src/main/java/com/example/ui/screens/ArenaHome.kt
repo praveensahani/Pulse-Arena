@@ -228,15 +228,18 @@ private fun ModeChooser(onBack: () -> Unit, onSolo: () -> Unit, onFreeForAll: ()
         }
         Row(Modifier.weight(1f).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             ModeCard(R.drawable.mode_solo, "Solo drone mode", Modifier.weight(1f), onSolo)
-            ModeCard(R.drawable.mode_ffa, "Free for all", Modifier.weight(1f), onFreeForAll)
-            TeamsCard(Modifier.weight(1f))
+            ModeCard(R.drawable.mode_ffa, "Free for all", Modifier.weight(1f)) {
+                com.example.ui.components.GameSettings.team = ""
+                onFreeForAll()
+            }
+            TeamsCard(Modifier.weight(1f), onFreeForAll)
         }
     }
 }
 
 /** The team picture opens Create / Join; team play itself is not built yet. */
 @Composable
-private fun TeamsCard(modifier: Modifier) {
+private fun TeamsCard(modifier: Modifier, onRoom: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     var soon by remember { mutableStateOf(false) }
     ModeCard(R.drawable.mode_team, "Team mode", modifier) { open = true; soon = false }
@@ -248,7 +251,11 @@ private fun TeamsCard(modifier: Modifier) {
         ) {
             Heading("TEAM", 24)
             listOf("CREATE ROOM", "JOIN ROOM").forEach {
-                Button(onClick = { soon = true }, shape = Shape, modifier = Modifier.fillMaxWidth()) {
+                Button(onClick = {
+                    com.example.ui.components.GameSettings.team = "A"
+                    open = false
+                    onRoom()
+                }, shape = Shape, modifier = Modifier.fillMaxWidth()) {
                     Text(it, fontFamily = OrbitronFamily, fontStyle = FontStyle.Italic)
                 }
             }

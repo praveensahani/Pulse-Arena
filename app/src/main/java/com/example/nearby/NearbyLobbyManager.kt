@@ -301,7 +301,7 @@ class NearbyLobbyManager(context: Context) {
 
     fun syncLocalProfile(username: String, weaponId: String) {
         localUsername = sanitizeName(username)
-        localWeaponId = "$weaponId~${com.example.ui.components.GameSettings.level}"
+        localWeaponId = "$weaponId~${com.example.ui.components.GameSettings.level}~${com.example.ui.components.GameSettings.team}"
         val currentState = _uiState.value
         if (currentState.role == LobbyRole.HOST) {
             rebuildAndBroadcastHostRoster()
@@ -677,7 +677,7 @@ class NearbyLobbyManager(context: Context) {
     fun startOnline(host: Boolean, room: String, username: String, weaponId: String) {
         stopAll(resetToIdle = true)
         localUsername = sanitizeName(username)
-        localWeaponId = "$weaponId~${com.example.ui.components.GameSettings.level}"
+        localWeaponId = "$weaponId~${com.example.ui.components.GameSettings.level}~${com.example.ui.components.GameSettings.team}"
         isInMatch = false
         hasActiveSession = true
         _uiState.value = LobbyUiState(
@@ -773,7 +773,7 @@ class NearbyLobbyManager(context: Context) {
             stopAll(resetToIdle = false)
         }
         localUsername = sanitizeName(username)
-        localWeaponId = "$weaponId~${com.example.ui.components.GameSettings.level}"
+        localWeaponId = "$weaponId~${com.example.ui.components.GameSettings.level}~${com.example.ui.components.GameSettings.team}"
         isInMatch = false
 
         val preflightError = checkRadioPreflight()
@@ -841,7 +841,7 @@ class NearbyLobbyManager(context: Context) {
             stopAll(resetToIdle = false)
         }
         localUsername = sanitizeName(username)
-        localWeaponId = "$weaponId~${com.example.ui.components.GameSettings.level}"
+        localWeaponId = "$weaponId~${com.example.ui.components.GameSettings.level}~${com.example.ui.components.GameSettings.team}"
         isInMatch = false
 
         val preflightError = checkRadioPreflight()
@@ -1377,7 +1377,12 @@ class NearbyLobbyManager(context: Context) {
     private fun evaluateWinnerOnHost() {
         if (!matchHadMultiplePlayers) return
         val aliveEntries = hostHpMap.entries.filter { it.value > 0 }
-        if (aliveEntries.size == 1) {
+        // In team mode the match also ends when only one side is left standing.
+        val sides = aliveEntries.map { e ->
+            com.example.ui.components.Teams.of(_uiState.value.connectedSquad.firstOrNull { it.id == e.key }?.weaponId)
+        }
+        val oneSide = sides.isNotEmpty() && sides.first().isNotEmpty() && sides.distinct().size == 1
+        if (aliveEntries.size == 1 || oneSide) {
             val winnerId = aliveEntries.first().key
             val winnerName = _uiState.value.connectedSquad
                 .firstOrNull { it.id == winnerId }?.username ?: "PILOT"

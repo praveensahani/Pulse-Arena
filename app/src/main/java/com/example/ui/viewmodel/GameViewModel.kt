@@ -276,7 +276,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val zone: HitZone? = target.crosshairHitZone
         // Location and clothes decide who is really in that direction.
         com.example.nearby.KillFeed.shots++
-        val picked = if (zone != null) pickTarget(target.matchedPlayerId, attackerHeadingDeg) else null
+        val picked = if (zone != null) pickTarget(target.matchedPlayerId, attackerHeadingDeg)?.takeIf {
+            // Team mates are recognised like anyone else, but take no damage.
+            val side = com.example.ui.components.GameSettings.team
+            side.isEmpty() || com.example.ui.components.Teams.of(it.weaponId) != side
+        } else null
         if (picked != null) com.example.nearby.KillFeed.hits++
         val targetId = picked?.id
         val targetName = picked?.username ?: "TARGET"

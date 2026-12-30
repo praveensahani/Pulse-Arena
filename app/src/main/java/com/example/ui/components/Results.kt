@@ -137,7 +137,10 @@ fun RankTab(modifier: Modifier) {
 @Composable
 fun ResultScreens(ranked: List<SquadMember>, onPlayAgain: () -> Unit, onHome: () -> Unit) {
     val context = LocalContext.current
-    val mine = ranked.indexOfFirst { it.isLocal }.coerceIn(0, 5)
+    // In team mode every winner is paid as first and every loser as fourth.
+    val winners = Teams.of(ranked.firstOrNull()?.weaponId)
+    val mine = if (winners.isEmpty()) ranked.indexOfFirst { it.isLocal }.coerceIn(0, 5)
+        else if (Teams.of(ranked.firstOrNull { it.isLocal }?.weaponId) == winners) 0 else 3
     var rewards by remember { mutableStateOf(false) }
     var total by remember { mutableIntStateOf(context.progress().getInt("xp", 0)) }
     LaunchedEffect(Unit) {
@@ -156,8 +159,23 @@ fun ResultScreens(ranked: List<SquadMember>, onPlayAgain: () -> Unit, onHome: ()
         Modifier.fillMaxSize().background(Night).clickable(enabled = false) {}.safeDrawingPadding().padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(if (mine == 0) "VICTORY" else "RANK ${mine + 1}", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Black)
-        if (!rewards) {
+        Text(if (mine == 0) "VICTORY" else if (winners.isNotEmpty()) "DEFEAT" else "RANK ${mine + 1}", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Black)
+        if (!rewards && winners.isNotEmpty()) {
+            Row(Modifier.weight(1f).fillMaxWidth(), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+                listOf(true, false).forEach { won ->
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(if (won) "WINNER TEAM" else "LOSE TEAM", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Black)
+                        ranked.filter { (Teams.of(it.weaponId) == winners) == won }.forEach { p ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Image(painterResource(WeaponCatalog.findById(p.weaponId).imageRes), null, Modifier.size(90.dp, 56.dp))
+                                Text(if (p.isLocal) "${p.username} (YOU)" else p.username, color = Color.White, fontSize = 15.sp)
+                            }
+                        }
+                    }
+                }
+            }
+            Button(onClick = { rewards = true }) { Text("CONTINUE") }
+        } else if (!rewards) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 val height = maxHeight
                 Row(Modifier.fillMaxSize(), Arrangement.spacedBy(6.dp), Alignment.Bottom) {
